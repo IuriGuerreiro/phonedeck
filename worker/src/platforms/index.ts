@@ -1,10 +1,11 @@
+import { instagram } from "./instagram.ts";
 import { tiktok } from "./tiktok.ts";
 import type { Platform, PlatformId } from "./types.ts";
 
 export { NeedsAttention, type Platform, type PlatformId, type PostContent } from "./types.ts";
 
 // Add a platform by writing ./<name>.ts and listing it here.
-const PLATFORMS: Partial<Record<PlatformId, Platform>> = { tiktok };
+const PLATFORMS: Record<PlatformId, Platform> = { tiktok, instagram };
 
 export function platform(id: string): Platform {
   const p = PLATFORMS[id as PlatformId];
