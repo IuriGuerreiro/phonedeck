@@ -5,6 +5,7 @@ import type { Browser } from "../devices.ts";
 import { checkScreen } from "../screen-check.ts";
 import { byDesc, dismissSystemPrompts, findAny, labelRe, sleep, tap, tapAny } from "../ui.ts";
 import { prepareInstagramPost, publishInstagramPost } from "./instagram-posting.ts";
+import { readInstagramVideos } from "./instagram-videos.ts";
 import { NeedsAttention, type Platform } from "./types.ts";
 
 export const PKG = "com.instagram.android";
@@ -233,7 +234,5 @@ export const instagram: Platform = {
     return { username, posts: await read("post_count"), followers: await read("followers"), following: await read("following"), likes: null };
   },
 
-  async readVideos() {
-    throw new Error("Instagram video analytics are not built yet");
-  },
+  readVideos: (s, username, stopped) => readInstagramVideos(s, username, 12, stopped),
 };

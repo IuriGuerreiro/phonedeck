@@ -18,3 +18,17 @@ test("reads the exact count inside an accessibility label", () => {
   assert.equal(countInLabel("Gosto"), null);
 });
 
+import { instagramVideoIdentity, viewsInLabel } from "../src/platforms/instagram-videos.ts";
+
+test("reads reel views from the grid tile label", () => {
+  assert.equal(viewsInLabel("Reel de socialmediaautomationqa. Número de visualizações: 0. Toca duas vezes"), 0);
+  assert.equal(viewsInLabel("Reel by user123. Number of views: 12,345. Double tap"), 12345);
+  assert.equal(viewsInLabel("Reel de user123"), null);
+});
+
+test("keeps only the permanent reel link", () => {
+  assert.deepEqual(instagramVideoIdentity("https://www.instagram.com/reel/DgSzvYsocvD/?jplx=aG5h"), { platformVideoId: "DgSzvYsocvD", url: "https://www.instagram.com/reel/DgSzvYsocvD/" });
+  assert.deepEqual(instagramVideoIdentity("https://instagram.com/reels/DgSzvYsocvD"), { platformVideoId: "DgSzvYsocvD", url: "https://www.instagram.com/reel/DgSzvYsocvD/" });
+  assert.throws(() => instagramVideoIdentity("https://www.instagram.com/socialmediaautomationqa/"));
+  assert.throws(() => instagramVideoIdentity("https://evil.com/reel/DgSzvYsocvD/"));
+});

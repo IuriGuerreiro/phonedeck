@@ -1,4 +1,4 @@
-// Runs the Instagram jobs on a real phone: accounts, switching, profile counts, a short warm-up.
+// Runs the Instagram jobs on a real phone: accounts, switching, profile and reel counts, a short warm-up.
 // Likes and follows are off, so nothing visible happens on the account.
 //   node test/instagram-live.ts SERIAL [KEYWORD]
 import assert from "node:assert/strict";
@@ -24,6 +24,9 @@ try {
   const stats = await step("account_analytics", { action: "account_analytics", serial, platform: "instagram", username });
   assert.equal(String(stats.username).toLowerCase(), username.toLowerCase());
   assert.ok(Number.isInteger(stats.followers) && Number.isInteger(stats.posts) && stats.likes === null);
+  const { videos } = await step("video_analytics", { action: "video_analytics", serial, platform: "instagram", username }) as { videos: { url: string }[] };
+  assert.ok(videos.length <= Number(stats.posts));
+  for (const v of videos) assert.match(v.url, /^https:\/\/www\.instagram\.com\/(reel|p)\/[\w-]+\/$/);
   const warm = (keywords: string[]) => step(`warmup ${keywords[0] ?? "Reels"}`, {
     action: "warmup", serial, platform: "instagram", username, minutes: 1, watchMinSec: 3, watchMaxSec: 6,
     likeChance: 0, followChance: 0, keywords,
