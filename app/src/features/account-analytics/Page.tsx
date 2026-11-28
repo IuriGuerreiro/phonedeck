@@ -48,7 +48,9 @@ export default function AccountAnalyticsPage() {
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatTile label="Followers" value={latest?.followers.toLocaleString() ?? "—"} />
         <StatTile label="Following" value={latest?.following.toLocaleString() ?? "—"} />
-        <StatTile label="Total likes" value={latest?.likes.toLocaleString() ?? "—"} />
+        {latest?.posts != null
+          ? <StatTile label="Posts" value={latest.posts.toLocaleString()} />
+          : <StatTile label="Total likes" value={latest?.likes?.toLocaleString() ?? "—"} />}
         <StatTile label="Followers gained" value={gained === null ? "—" : `${gained >= 0 ? "+" : ""}${gained.toLocaleString()}`} sub={`Between saved readings in the last ${range} days`} />
       </div>
       <Card><CardHeader><CardTitle>Follower history</CardTitle></CardHeader><CardContent>

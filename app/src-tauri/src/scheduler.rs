@@ -528,7 +528,7 @@ async fn plan_and_run(app: &AppHandle, schedule: &Schedule, run: i64) -> Vec<Val
     let mut out = Vec::new();
     let mut per_phone: Vec<(String, Vec<crate::db::Account>)> = Vec::new();
     for a in targets {
-        if a.platform != "tiktok" {
+        if !crate::platforms::is_supported(&a.platform) {
             continue;
         }
         if a.status != "ok" {
