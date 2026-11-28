@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isFresh, sameCaption } from "../src/platforms/tiktok-posting.ts";
+import { sameCaption } from "../src/platforms/posting.ts";
+import { isFresh } from "../src/platforms/tiktok-posting.ts";
 
 test("only a just-posted video with the same caption counts as posted", () => {
   for (const t of ["· Há 2 m", "Há 5 s", "3m ago", "Just now"]) assert.ok(isFresh(t), t);

@@ -1,12 +1,11 @@
-import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
-import { promisify } from "node:util";
 import type { Browser } from "../devices.ts";
 import { checkScreen, parseScreen, readScreen } from "../screen-check.ts";
 import { byDesc, byText, dismissSystemPrompts, findAny, labelRe, sleep, tap, tapAny } from "../ui.ts";
+import { confirmMs, pushVideo, remoteVideo, sameCaption } from "./posting.ts";
+import type { PostContent } from "./types.ts";
 
 const PKG = "com.zhiliaoapp.musically";
-export type PostContent = { postId: number; filePath: string; caption: string; visibility: "private" | "public" };
 const NEXT = [byText(labelRe("Next", "Seguinte", "Avançar", "Siguiente")), byDesc(labelRe("Next", "Seguinte", "Avançar", "Siguiente"))];
 const POST = [byText(labelRe("Post", "Publicar")), byDesc(labelRe("Post", "Publicar"))];
 const CAPTION = ['android=new UiSelector().className("android.widget.EditText")'];
@@ -14,28 +13,10 @@ const audience = (visibility: PostContent["visibility"]) => visibility === "priv
   ? ["Only you can view this post", "Só tu podes ver esta publicação", "Only you", "Apenas tu", "Solo tú"]
   : ["Everyone can view this post", "Todos podem ver esta publicação", "Everyone", "Todos"];
 
-const run = promisify(execFile);
 
-/** adb streams the file in chunks, so size doesn't matter to memory. */
-async function pushVideo(serial: string, file: string, remotePath: string) {
-  try {
-    await run("adb", ["-s", serial, "push", file, remotePath], { timeout: 10 * 60_000 });
-    const { size } = await stat(file);
-    const { stdout } = await run("adb", ["-s", serial, "shell", "stat", "-c", "%s", remotePath], { timeout: 10_000 });
-    if (Number(stdout.trim()) !== size) throw new Error("the copy on the phone has the wrong size");
-  } catch (err) {
-    await run("adb", ["-s", serial, "shell", "rm", "-f", remotePath], { timeout: 10_000 }).catch(() => {});
-    const why = (err as { stderr?: string }).stderr?.trim() || (err instanceof Error ? err.message : String(err));
-    throw new Error(`Could not copy the video to the phone: ${why}`);
-  }
-}
-
-export const remoteVideo = (postId: number) => `/sdcard/Download/phonedeck-${postId}.mp4`;
-
-export async function prepareTikTokPost(s: Browser, serial: string, content: PostContent) {
+export async function prepareTikTokPost(s: Browser, serial: string, content: PostContent): Promise<{ ready: true }> {
   const remotePath = remoteVideo(content.postId);
-  await pushVideo(serial, content.filePath, remotePath);
-  await s.execute("mobile: broadcast", { action: "android.intent.action.MEDIA_SCANNER_SCAN_FILE", uri: `file://${remotePath}` });
+  await pushVideo(s, serial, content.filePath, remotePath);
   await s.execute("mobile: startActivity", {
     action: "android.intent.action.SEND", package: PKG, mimeType: "video/mp4", flags: "0x10000001",
     extras: [["u", "android.intent.extra.STREAM", `file://${remotePath}`]], wait: true,
@@ -73,7 +54,7 @@ async function assertReview(s: Browser, content: Pick<PostContent, "caption" | "
 }
 
 /** Presses Post once, then waits until the video is on the profile. `onPress` runs just before the tap. */
-export async function publishTikTokPost(s: Browser, username: string, content: Pick<PostContent, "caption" | "visibility" | "filePath">, onPress: () => void, note: (text: string) => void) {
+export async function publishTikTokPost(s: Browser, username: string, content: Pick<PostContent, "caption" | "visibility" | "filePath">, onPress: () => void, note: (text: string) => void): Promise<{ posted: true }> {
   await checkScreen(s, PKG);
   await assertReview(s, content);
   const button = await findAny(s, POST, 4000);
@@ -99,8 +80,6 @@ async function confirmPublic(s: Browser) {
   await sleep(1500);
 }
 
-/** 4 minutes plus one per 25 MB: 24 minutes for the largest video. */
-export const confirmMs = (bytes: number) => 4 * 60_000 + Math.ceil(bytes / (25 * 1024 * 1024)) * 60_000;
 const PROFILE = [byDesc(labelRe("Profile", "Perfil"))];
 const TILE = ["id=com.zhiliaoapp.musically:id/tv_play_count"];
 const DENY = /^(don't allow|not now|não permitir|agora não|no permitir|ahora no)$/i;
@@ -108,16 +87,6 @@ const DENY = /^(don't allow|not now|não permitir|agora não|no permitir|ahora n
 const FRESH = /(^|\D)\d+\s?(s|m|min|mins|seg)(\s|$)|just now|agora|ahora/i;
 
 export const isFresh = (time: string) => FRESH.test(time.replace(/^[·\s]+/, "").trim());
-
-/** Captions on a video can be cut short ("…more"), so a long one only has to start the same. */
-export function sameCaption(shown: string, wanted: string): boolean {
-  const clean = (t: string) => t.replace(/\s+/g, " ").trim();
-  const [a, b] = [clean(shown), clean(wanted)];
-  if (!a) return false;
-  if (a === b) return true;
-  const cut = a.replace(/\s*(…|\.{3})\s*(more|mais|más|ver mais)?$/i, "");
-  return cut !== a && cut.length >= 20 && b.startsWith(cut);
-}
 
 /**
  * Never restarts TikTok: that could cut off the upload. Prompts that follow a post

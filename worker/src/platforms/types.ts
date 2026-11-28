@@ -1,13 +1,21 @@
 import type { VideoMeasurement } from "./video-metrics.ts";
 import type { Browser } from "../devices.ts";
 
+export type PostVisibility = "private" | "public";
+export type PostContent = { postId: number; filePath: string; caption: string; visibility: PostVisibility };
+
+/** Profile counts. `likes` (total likes) and `posts` exist only where the profile shows them. */
+export type AccountStats = { username: string; followers: number; following: number; likes: number | null; posts: number | null };
+
 /** What stopped the automation. A best guess; the user can correct it. */
 export type BlockKind = "captcha" | "logged_out" | "account_warning" | "popup" | "unknown";
 
-export type PlatformId = "tiktok";
+export type PlatformId = "tiktok" | "instagram";
 
 export type Platform = {
   id: PlatformId;
+  /** Shown to people, e.g. "TikTok". */
+  label: string;
   package: string;
   /**
    * Go to a swipeable video feed: the main feed, or videos found by searching
@@ -23,9 +31,18 @@ export type Platform = {
   /** Usernames logged in on this phone, current one first. */
   listAccounts(s: Browser): Promise<string[]>;
   readVideos(s: Browser, username: string, stopped: () => boolean): Promise<VideoMeasurement[]>;
-  readAccountStats(s: Browser): Promise<{ username: string; followers: number; following: number; likes: number }>;
+  readAccountStats(s: Browser): Promise<AccountStats>;
   /** Make `username` the active account. */
   switchAccount(s: Browser, username: string): Promise<void>;
+  /** Visibilities a post can have. Instagram has no "only you" post. */
+  visibilities: PostVisibility[];
+  /** Copy the video to the phone and fill in the post up to the final button. Doesn't publish. */
+  preparePost(s: Browser, serial: string, content: PostContent): Promise<{ ready: true }>;
+  /**
+   * Press the final button once (calling `onPress` just before), then wait until the post
+   * shows on `username`'s profile. Needs a preceding preparePost on this phone.
+   */
+  publishPost(s: Browser, username: string, content: PostContent, onPress: () => void, note: (text: string) => void): Promise<{ posted: true }>;
 };
 
 /**

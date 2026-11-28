@@ -1,12 +1,12 @@
 // Phone actions. Each takes the job payload and returns a small result.
-import { prepareTikTokPost, publishTikTokPost, remoteVideo, type PostContent } from "./platforms/tiktok-posting.ts";
+import { remoteVideo } from "./platforms/posting.ts";
 import { mkdir, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import os from "node:os";
 import path from "node:path";
 import { requestStop, shouldStop, withDevice, type Browser } from "./devices.ts";
-import { NeedsAttention, platform, type Platform } from "./platforms/index.ts";
+import { NeedsAttention, platform, type Platform, type PostContent } from "./platforms/index.ts";
 import { progress, send } from "./protocol.ts";
 import { checkScreen, classify, fingerprint, readScreen } from "./screen-check.ts";
 import { doubleTap, randInt, sleep, swipeUp } from "./ui.ts";
@@ -64,9 +64,10 @@ export function runJob(job: Job): Promise<unknown> {
   switch (job.action) {
     case "prepare_post":
       return withJobDevice(job, (s) => guard(s, job, async () => {
-        await switchTo(s, job.serial, platform(job.platform), job.username);
-        progress(job.serial, "Preparing video on TikTok…");
-        const result = await prepareTikTokPost(s, job.serial, job);
+        const p = postingPlatform(job);
+        await switchTo(s, job.serial, p, job.username);
+        progress(job.serial, `Preparing video on ${p.label}…`);
+        const result = await p.preparePost(s, job.serial, job);
         preparedPosts.set(job.serial, job);
         return result;
       }));
@@ -76,15 +77,16 @@ export function runJob(job: Job): Promise<unknown> {
         preparedPosts.delete(job.serial);
         if (!prepared || prepared.postId !== job.postId) throw new Error("This draft is no longer prepared on the phone. Prepare it again.");
         progress(job.serial, "Publishing video…");
-        return publishTikTokPost(s, job.username, prepared, onPress, (n) => progress(job.serial, n));
+        return platform(job.platform).publishPost(s, job.username, prepared, onPress, (n) => progress(job.serial, n));
       });
     case "post_video":
       return posting(job, async (s, onPress) => {
-        await switchTo(s, job.serial, platform(job.platform), job.username);
-        progress(job.serial, "Preparing video on TikTok…");
-        await prepareTikTokPost(s, job.serial, job);
+        const p = postingPlatform(job);
+        await switchTo(s, job.serial, p, job.username);
+        progress(job.serial, `Preparing video on ${p.label}…`);
+        await p.preparePost(s, job.serial, job);
         progress(job.serial, "Publishing video…");
-        return publishTikTokPost(s, job.username, job, onPress, (n) => progress(job.serial, n));
+        return p.publishPost(s, job.username, job, onPress, (n) => progress(job.serial, n));
       });
     case "open_app":
       return withJobDevice(job, async (s) => {
@@ -100,7 +102,7 @@ export function runJob(job: Job): Promise<unknown> {
       return withJobDevice(job, (s) =>
         guard(s, job, async () => {
           const p = platform(job.platform);
-          progress(job.serial, `Reading ${p.id} accounts…`);
+          progress(job.serial, `Reading ${p.label} accounts…`);
           return { accounts: await p.listAccounts(s) };
         }),
       );
@@ -116,7 +118,7 @@ export function runJob(job: Job): Promise<unknown> {
         const p = platform(job.platform);
         await switchTo(s, job.serial, p, job.username);
         const stats = await p.readAccountStats(s);
-        if (stats.username.toLowerCase() !== job.username.toLowerCase()) throw new Error("TikTok profile does not match the requested account");
+        if (stats.username.toLowerCase() !== job.username.toLowerCase()) throw new Error(`${p.label} profile does not match the requested account`);
         return stats;
       }));
     case "switch_account":
@@ -158,6 +160,13 @@ async function posting<T>(job: Extract<Job, { action: "publish_post" | "post_vid
     if (!pressed && err instanceof Error) err.message = `Not posted: ${err.message}`;
     throw err;
   }
+}
+
+/** The job's platform, after checking it can post with the job's visibility. */
+function postingPlatform(job: { platform: string } & PostContent): Platform {
+  const p = platform(job.platform);
+  if (!p.visibilities.includes(job.visibility)) throw new Error(`${p.label} can't post with visibility "${job.visibility}"`);
+  return p;
 }
 
 function withJobDevice<T>(job: Job, fn: (s: Browser) => Promise<T>): Promise<T> {
@@ -207,7 +216,7 @@ async function warmup(s: Browser, serial: string, p: Platform, opts: WarmupOptio
   let stuck = 0;
 
   const open = async () => {
-    progress(serial, keyword ? `Searching "${keyword}"…` : `Opening ${p.id} feed…`);
+    progress(serial, keyword ? `Searching "${keyword}"…` : `Opening ${p.label} feed…`);
     await p.openFeed(s, keyword);
   };
 
@@ -232,7 +241,7 @@ async function warmup(s: Browser, serial: string, p: Platform, opts: WarmupOptio
     if (!(await p.isOnFeed(s))) {
       progress(serial, "Left the video feed, going back…");
       await open();
-      if (!(await p.isOnFeed(s))) throw new NeedsAttention(`${p.id} feed is not reachable`);
+      if (!(await p.isOnFeed(s))) throw new NeedsAttention(`${p.label} feed is not reachable`);
     }
 
     await sleepUnlessStopped(serial, Math.min(randInt(watchMin * 1000, watchMax * 1000), end - Date.now()));
@@ -273,7 +282,7 @@ async function warmup(s: Browser, serial: string, p: Platform, opts: WarmupOptio
 
   // Done (or stopped): close the app and leave the phone on its home screen.
   // Not on errors: a needs-attention screen should stay up for a person to see.
-  progress(serial, `Closing ${p.id}…`);
+  progress(serial, `Closing ${p.label}…`);
   await s.execute("mobile: pressKey", { keycode: KEYCODE_HOME }).catch(() => {});
   await s.terminateApp(p.package).catch(() => {});
 
