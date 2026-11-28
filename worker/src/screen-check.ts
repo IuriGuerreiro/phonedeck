@@ -36,6 +36,11 @@ const CLUES: [BlockKind, RegExp[]][] = [
     /^verifica(ção|ción) de (segurança|seguridad)$/, /^não sou um robô$/, /^no soy un robot$/,
     /^(arrasta|arraste|desliza|deslize) (o|a|el|la) (controlo|controle|deslizador|peça|pieza|control|barra)\b.{0,70}$/,
     /^(seleciona|selecione|selecciona|escolhe|escolha|elige) (2|dois|dos) objetos\b.{0,60}$/,
+    // Instagram checkpoints. Seen on a real phone: "Confirma que és uma pessoa real com uma selfie em vídeo".
+    /^confirm (that )?(you're|you are) a real person\b.{0,60}$/, /^(confirma|confirme) que (és|é|você é) uma pessoa real\b.{0,60}$/,
+    /^confirma que eres una persona real\b.{0,60}$/, /^help us confirm (it's you|you own this account)\b.{0,40}$/,
+    /^(ajuda-nos|ajude-nos) a confirmar que (és tu|é você)\b.{0,40}$/, /^ay[uú]danos a confirmar que eres t[uú]\b.{0,40}$/,
+    /^(we detected an )?(unusual|suspicious) login attempt\b.{0,40}$/, /^(detetámos|detectamos) uma tentativa de in[ií]cio de sess[aã]o (invulgar|incomum|suspeita)\b.{0,40}$/,
   ]],
   ["account_warning", [
     /^your account (has been |was |is )?(permanently |temporarily )?(banned|suspended|restricted)\b.{0,80}$/,
@@ -44,11 +49,18 @@ const CLUES: [BlockKind, RegExp[]][] = [
     /^a (tua|sua) conta foi (permanentemente |temporariamente )?(banida|suspensa|restringida|restrita)\b.{0,80}$/,
     /^tu cuenta (ha sido|fue) (permanentemente |temporalmente )?(suspendida|bloqueada|restringida)\b.{0,80}$/,
     /^(demasiadas tentativas|muitas tentativas|demasiados intentos)\b.{0,80}$/,
+    // Instagram action blocks and suspensions.
+    /^try again later$/, /^(tenta|tente) novamente mais tarde$/, /^int[eé]ntalo de nuevo m[aá]s tarde$/, /^action blocked$/,
+    /^we restrict certain (activity|content and actions)\b.{0,80}$/, /^(restringimos|limitamos) (determinadas|certas) (atividades|a[cç][oõ]es)\b.{0,80}$/,
+    /^we suspect automated behaviou?r on your account\b.{0,80}$/, /^suspeitamos de (um )?comportamento automatizado\b.{0,80}$/,
+    /^(we suspended your account|your account has been disabled)\b.{0,80}$/, /^(suspendemos a (tua|sua) conta|a (tua|sua) conta foi desativada)\b.{0,80}$/,
   ]],
   ["logged_out", [
-    /^(log ?in|sign up) (to|for) tiktok$/, /^(your )?session (has )?expired\b.{0,60}$/,
+    /^(log ?in|sign up) (to|for) (tiktok|instagram)$/, /^(your )?session (has )?expired\b.{0,60}$/,
     /^(iniciar sessão no|inicia sessão no|entrar no|entre no) tiktok$/, /^(regista-te no|cadastre-se no) tiktok$/,
-    /^(inicia sesión en|iniciar sesión en|regístrate en) tiktok$/, /^(a )?(tua |sua )?sessão (expirou|terminou)\b.{0,60}$/,
+    /^(inicia sesión en|iniciar sesión en|regístrate en) tiktok$/,
+    // Instagram's login screen.
+    /^forgot (your )?password\?$/, /^(esqueceste-te da|esqueceu a|esqueceu sua) (palavra-passe|senha)\?$/, /^¿olvidaste tu contraseña\?$/, /^(a )?(tua |sua )?sessão (expirou|terminou)\b.{0,60}$/,
   ]],
   // Seen on a real phone: a floating card that hides the top of the app.
   ["popup", [/^(continue editing this post|continuar a editar esta publicação|continuar editando esta publicación)\?$/]],
