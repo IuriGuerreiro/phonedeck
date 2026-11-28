@@ -19,6 +19,7 @@ pub struct Alert {
     /// What the user said it was.
     label: Option<String>,
     serial: String,
+    platform: Option<String>,
     username: Option<String>,
     account_id: Option<i64>,
     action: String,
@@ -71,7 +72,7 @@ impl Db {
         let conn = self.conn();
         let mut stmt = conn
             .prepare(
-                "SELECT l.id, l.kind, l.label, l.serial, l.username, a.id, l.action, l.message, l.dir, l.created_at, l.resolved_at
+                "SELECT l.id, l.kind, l.label, l.serial, l.username, a.id, l.action, l.message, l.dir, l.created_at, l.resolved_at, l.platform
                  FROM alerts l LEFT JOIN accounts a
                    ON a.serial = l.serial AND a.platform = l.platform AND a.username = l.username
                  WHERE l.resolved_at IS NULL
@@ -93,6 +94,7 @@ impl Db {
                     has_screenshot: r.get::<_, Option<String>>(8)?.is_some_and(|d| PathBuf::from(d).join("screen.png").is_file()),
                     created_at: r.get(9)?,
                     resolved_at: r.get(10)?,
+                    platform: r.get(11)?,
                 })
             })
             .map_err(s)?;

@@ -147,6 +147,7 @@ export type Alert = {
   /** What the user said it was. */
   label: AlertLabel | null;
   serial: string;
+  platform: PlatformId | null;
   username: string | null;
   accountId: number | null;
   action: string;

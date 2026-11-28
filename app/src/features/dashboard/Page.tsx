@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { useAlerts } from "@/data/alerts";
 import { api } from "@/api";
 import { accountsApi, type Account } from "@/data/accounts";
+import { platformLabel } from "@/data/platforms";
 import { devicesApi, isReady, type Device } from "@/data/devices";
 import { useSettings } from "@/settings/SettingsContext";
 import { inQuietHours, useSafety } from "@/settings/safety/store";
@@ -186,7 +187,7 @@ export default function DashboardPage() {
             ) : (
               needCare.map(({ a, h }) => (
                 <a key={a.id} href={`#accounts/${a.id}`} className="flex items-center justify-between gap-2 rounded-md p-1 text-sm hover:bg-muted">
-                  <span className="truncate">@{a.username}</span>
+                  <span className="truncate">@{a.username} <span className="text-xs text-muted-foreground">{platformLabel(a.platform)}</span></span>
                   <HealthBadge health={h} />
                 </a>
               ))

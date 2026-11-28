@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { engagement, latestVideos, videoKey } from "@/data/video-analytics";
+import { platformLabel } from "@/data/platforms";
 
 const selectedKey = () => window.location.hash.split("/")[1] ?? null;
 const count = (n: number | null) => n === null ? "—" : n.toLocaleString();
@@ -57,8 +58,8 @@ export default function VideoAnalyticsPage() {
     return <div className="flex flex-col gap-4">
       {back}
       <h1 className="text-lg font-semibold">{detail.caption || `Video ${detail.platformVideoId}`}</h1>
-      <p className="text-sm text-muted-foreground">@{owner?.username} · Last read {new Date(detail.capturedAt).toLocaleString()}</p>
-      <a className="text-sm underline" href={detail.url} target="_blank" rel="noreferrer">Open on TikTok</a>
+      <p className="text-sm text-muted-foreground">@{owner?.username} · {platformLabel(owner?.platform ?? "")} · Last read {new Date(detail.capturedAt).toLocaleString()}</p>
+      <a className="text-sm underline" href={detail.url} target="_blank" rel="noreferrer">Open on {platformLabel(owner?.platform ?? "")}</a>
       <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <StatTile label="Views" value={count(detail.views)} />
         <StatTile label="Likes" value={count(detail.likes)} />
@@ -70,7 +71,7 @@ export default function VideoAnalyticsPage() {
       <Card><CardHeader><CardTitle>Views over time</CardTitle></CardHeader><CardContent>
         {history.length > 1 ? <LineChart unit="views" data={history.map((v) => ({ label: new Date(v.capturedAt).toLocaleString(), value: v.views }))} /> : <p className="text-sm text-muted-foreground">Refresh this account again later to build a history of total views.</p>}
       </CardContent></Card>
-      <p className="text-sm text-muted-foreground">Counts may be rounded by TikTok. Watch time, retention, traffic sources, and followers gained are not collected.</p>
+      <p className="text-sm text-muted-foreground">Counts may be rounded by {platformLabel(owner?.platform ?? "")}. Watch time, retention, traffic sources, and followers gained are not collected.</p>
     </div>;
   }
   return <div className="flex flex-col gap-4">
@@ -78,7 +79,7 @@ export default function VideoAnalyticsPage() {
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {loading && <p>Loading videos…</p>}
     {!loading && !accounts.length && <p className="text-sm text-muted-foreground">Sync accounts from the Accounts page to get started.</p>}
-    <div className="flex flex-wrap gap-1">{accounts.map((a) => <Button key={a.id} size="sm" disabled={busy} variant={a.id === accountId ? "secondary" : "ghost"} onClick={() => setAccountId(a.id)}>@{a.username} · {a.serial}</Button>)}</div>
+    <div className="flex flex-wrap gap-1">{accounts.map((a) => <Button key={a.id} size="sm" disabled={busy} variant={a.id === accountId ? "secondary" : "ghost"} onClick={() => setAccountId(a.id)}>@{a.username} · {platformLabel(a.platform)} · {a.serial}</Button>)}</div>
     {account && <>
       <p className="text-sm text-muted-foreground">Reads up to 12 videos from this account's profile per refresh. {lastRead ? `Last checked ${new Date(lastRead.capturedAt).toLocaleString()}.` : "Refresh to collect the first measurements."} Missing metrics appear as —.</p>
       {lastRead?.videos.length === 0 && <p className="text-sm text-muted-foreground">No posted videos were found in the latest refresh.</p>}
