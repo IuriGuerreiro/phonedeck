@@ -4,6 +4,7 @@
 import type { Browser } from "../devices.ts";
 import { checkScreen } from "../screen-check.ts";
 import { byDesc, dismissSystemPrompts, findAny, labelRe, sleep, tap, tapAny } from "../ui.ts";
+import { prepareInstagramPost, publishInstagramPost } from "./instagram-posting.ts";
 import { NeedsAttention, type Platform } from "./types.ts";
 
 export const PKG = "com.instagram.android";
@@ -157,12 +158,8 @@ export const instagram: Platform = {
   doubleTapLikes: true,
   // Instagram has no "only you" post.
   visibilities: ["public"],
-  async preparePost() {
-    throw new Error("Posting to Instagram is not built yet");
-  },
-  async publishPost() {
-    throw new Error("Posting to Instagram is not built yet");
-  },
+  preparePost: prepareInstagramPost,
+  publishPost: publishInstagramPost,
 
   async openFeed(s, keyword) {
     await goHome(s);
@@ -205,6 +202,12 @@ export const instagram: Platform = {
     if (!target) {
       await s.back();
       throw new Error(`@${username} is not logged in on this phone's Instagram`);
+    }
+    if (target.selected) {
+      // Already active (the profile header was still loading): tapping it does nothing.
+      await s.back();
+      await sleep(500);
+      return;
     }
     await tap(s, target.x, target.y);
     // Switching reloads the app; wait for the profile to show the new account.

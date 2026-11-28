@@ -17,3 +17,4 @@ test("reads the exact count inside an accessibility label", () => {
   assert.equal(countInLabel("1,234 likes"), 1234);
   assert.equal(countInLabel("Gosto"), null);
 });
+
