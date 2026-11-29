@@ -1,7 +1,9 @@
 // In a browser, asks for the web access token before showing the app.
 // In the desktop window it renders the app straight away.
 import { useEffect, useState } from "react";
-import { KeyRound, Smartphone } from "lucide-react";
+import { KeyRound } from "lucide-react";
+
+import { TapFleetLogo } from "@/components/TapFleetLogo";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -59,9 +61,9 @@ function TokenPrompt({ onDone }: { onDone: () => void }) {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background p-4 text-foreground">
       <form onSubmit={submit} className="flex w-full max-w-sm flex-col gap-4 rounded-xl border p-6">
-        <div className="flex items-center gap-2">
-          <Smartphone className="size-5" />
-          <h1 className="text-base font-semibold">Tapfleet</h1>
+        <div className="flex items-center gap-2.5">
+          <TapFleetLogo className="size-5 shrink-0" />
+          <h1 className="text-base font-semibold">TapFleet</h1>
         </div>
         <p className="text-sm text-muted-foreground">
           Paste the web access token. Find it in the desktop app under Settings → Web access.

@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useState } from "react";
-import { Menu, Moon, RotateCcw, Settings, Smartphone, Sun, X } from "lucide-react";
+import { Menu, Moon, RotateCcw, Settings, Sun, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { api, type WorkerStatus } from "@/api";
@@ -10,6 +10,7 @@ import { setTheme, useResolvedTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { SettingsProvider, useSettings } from "@/settings/SettingsContext";
 import { setupApi } from "@/setup/api";
+import { TapFleetLogo } from "@/components/TapFleetLogo";
 import { WebAuthGate } from "@/components/WebAuthGate";
 
 /** Opened when the hash names no page. */
@@ -72,8 +73,8 @@ function Shell() {
         <Button variant="ghost" size="icon-sm" aria-label="Open menu" onClick={() => setMenuOpen(true)}>
           <Menu />
         </Button>
-        <Smartphone className="size-5" />
-        <div className="flex-1 truncate text-sm font-semibold">Tapfleet · {active.label}</div>
+        <TapFleetLogo className="size-5 shrink-0" />
+        <div className="flex-1 truncate text-sm font-semibold">TapFleet · {active.label}</div>
       </header>
       {menuOpen && <div className="fixed inset-0 z-40 bg-black/50 md:hidden" onClick={() => setMenuOpen(false)} />}
       <aside
@@ -83,9 +84,9 @@ function Shell() {
           menuOpen ? "flex" : "hidden",
         )}
       >
-        <div className="flex items-center gap-2 px-2 pt-1">
-          <Smartphone className="size-5" />
-          <div className="flex-1 text-sm font-semibold leading-tight">Tapfleet</div>
+        <div className="flex items-center gap-2.5 px-2 pt-1">
+          <TapFleetLogo className="size-5 shrink-0" />
+          <div className="flex-1 text-sm font-semibold leading-tight">TapFleet</div>
           <Button variant="ghost" size="icon-sm" className="md:hidden" aria-label="Close menu" onClick={() => setMenuOpen(false)}>
             <X />
           </Button>
