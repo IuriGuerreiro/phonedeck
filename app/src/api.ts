@@ -24,14 +24,14 @@ export type JobRun = {
   finishedAt: string | null;
 };
 
-/** Platforms with account automation. Only TikTok for now. */
-export type PlatformId = "tiktok";
+/** Platforms with account automation. Same list as platforms.rs and worker/src/platforms. */
+export type PlatformId = "tiktok" | "instagram";
 
 export type Group = { id: number; name: string; keywords: string[]; accountIds: number[] };
 
 export type PostVisibility = "private" | "public";
 export type PostStatus = "uploading" | "draft" | "preparing" | "ready" | "publishing" | "submitted" | "failed" | "uncertain";
-export type Post = { id: number; accountId: number; username: string; serial: string; name: string; caption: string; visibility: PostVisibility; bytes: number; status: PostStatus; error: string | null; createdAt: string };
+export type Post = { id: number; accountId: number; username: string; serial: string; platform: PlatformId; name: string; caption: string; visibility: PostVisibility; bytes: number; status: PostStatus; error: string | null; createdAt: string };
 
 export type VideoMeasurement = {
   platformVideoId: string;
@@ -45,7 +45,8 @@ export type VideoMeasurement = {
 };
 export type VideoReading = { id: number; accountId: number; capturedAt: string; videos: VideoMeasurement[] };
 
-export type AccountSnapshot = { accountId: number; capturedAt: string; followers: number; following: number; likes: number };
+/** `likes` (total likes) and `posts` are null where the platform's profile doesn't show them. */
+export type AccountSnapshot = { accountId: number; capturedAt: string; followers: number; following: number; likes: number | null; posts: number | null };
 
 export type Job =
   | { action: "open_app"; package: string }
@@ -149,6 +150,7 @@ export type Alert = {
   /** What the user said it was. */
   label: AlertLabel | null;
   serial: string;
+  platform: PlatformId | null;
   username: string | null;
   accountId: number | null;
   action: string;

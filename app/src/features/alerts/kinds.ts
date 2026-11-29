@@ -1,6 +1,7 @@
 import { CircleHelp, MessageSquareX, ShieldAlert, TriangleAlert, UserX } from "lucide-react";
 
 import type { Alert, AlertKind } from "@/api";
+import { platformLabel } from "@/data/platforms";
 
 export const ALERT_KIND: Record<AlertKind, { label: string; icon: typeof CircleHelp; color: string }> = {
   captcha: { label: "Captcha", icon: ShieldAlert, color: "text-[#d9900a]" },
@@ -10,4 +11,5 @@ export const ALERT_KIND: Record<AlertKind, { label: string; icon: typeof CircleH
   unknown: { label: "Unknown screen", icon: CircleHelp, color: "text-[#d9900a]" },
 };
 
-export const alertTitle = (a: Alert) => `${ALERT_KIND[a.kind].label}${a.username ? ` on @${a.username}` : ""}`;
+export const alertTitle = (a: Alert) =>
+  `${ALERT_KIND[a.kind].label}${a.username ? ` on @${a.username}` : ""}${a.platform ? ` (${platformLabel(a.platform)})` : ""}`;

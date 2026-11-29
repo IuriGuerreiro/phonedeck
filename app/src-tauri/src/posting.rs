@@ -22,6 +22,7 @@ pub struct Post {
     pub account_id: i64,
     pub username: String,
     pub serial: String,
+    pub platform: String,
     pub name: String,
     pub caption: String,
     pub visibility: String,
@@ -49,8 +50,8 @@ impl Db {
     }
     pub fn posts(&self) -> Result<Vec<Post>, String> {
         let conn = self.conn();
-        let mut stmt = conn.prepare("SELECT p.id, p.account_id, a.username, a.serial, p.name, p.caption, p.visibility, p.bytes, p.status, p.error, p.created_at FROM posts p JOIN accounts a ON a.id = p.account_id ORDER BY p.id DESC").map_err(|e| e.to_string())?;
-        let rows = stmt.query_map([], |r| Ok(Post { id: r.get(0)?, account_id: r.get(1)?, username: r.get(2)?, serial: r.get(3)?, name: r.get(4)?, caption: r.get(5)?, visibility: r.get(6)?, bytes: r.get(7)?, status: r.get(8)?, error: r.get(9)?, created_at: r.get(10)? })).map_err(|e| e.to_string())?;
+        let mut stmt = conn.prepare("SELECT p.id, p.account_id, a.username, a.serial, a.platform, p.name, p.caption, p.visibility, p.bytes, p.status, p.error, p.created_at FROM posts p JOIN accounts a ON a.id = p.account_id ORDER BY p.id DESC").map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([], |r| Ok(Post { id: r.get(0)?, account_id: r.get(1)?, username: r.get(2)?, serial: r.get(3)?, platform: r.get(4)?, name: r.get(5)?, caption: r.get(6)?, visibility: r.get(7)?, bytes: r.get(8)?, status: r.get(9)?, error: r.get(10)?, created_at: r.get(11)? })).map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
     }
     fn post(&self, id: i64) -> Result<Post, String> { self.posts()?.into_iter().find(|p| p.id == id).ok_or("Post not found".into()) }
@@ -71,7 +72,10 @@ fn create_draft(db: &Db, account_id: i64, name: String, caption: String, visibil
     if visibility != "private" && visibility != "public" { return Err("Choose Only you or Everyone".into()); }
     let conn = db.conn();
     let platform: String = conn.query_row("SELECT platform FROM accounts WHERE id = ?1", [account_id], |r| r.get(0)).map_err(|e| e.to_string())?;
-    if platform != "tiktok" { return Err("Posting supports TikTok accounts".into()); }
+    if !crate::platforms::is_supported(&platform) { return Err(format!("Posting doesn't support {platform} accounts")); }
+    if !crate::platforms::visibilities(&platform).contains(&visibility.as_str()) {
+        return Err(format!("{} posts can't use this visibility. Choose Everyone.", crate::platforms::label(&platform)));
+    }
     conn.execute("INSERT INTO posts(account_id, name, caption, visibility, bytes, status) VALUES (?1, ?2, ?3, ?4, ?5, 'uploading')", params![account_id, name, caption.trim(), visibility, bytes]).map_err(|e| e.to_string())?;
     Ok(conn.last_insert_rowid())
 }
@@ -127,7 +131,7 @@ pub async fn prepare_post(app: AppHandle, id: i64) -> Result<(), String> {
     let post = db.post(id)?;
     db.claim_post(id, &["draft", "failed", "ready"], "preparing")?;
     let path = app.state::<Media>().path(id);
-    let result = crate::execute_job(&app, post.serial, serde_json::json!({ "action": "prepare_post", "platform": "tiktok", "username": post.username, "postId": id, "filePath": path, "caption": post.caption, "visibility": post.visibility })).await;
+    let result = crate::execute_job(&app, post.serial, serde_json::json!({ "action": "prepare_post", "platform": post.platform, "username": post.username, "postId": id, "filePath": path, "caption": post.caption, "visibility": post.visibility })).await;
     match result {
         Ok(_) => db.post_status(id, "ready", None),
         Err(e) => { db.post_status(id, "failed", Some(&e))?; Err(e) }
@@ -155,7 +159,7 @@ async fn publish(app: AppHandle, id: i64, from: &[&str], action: &str) -> Result
     }
     db.claim_post(id, from, "publishing")?;
     let path = app.state::<Media>().path(id);
-    let result = crate::execute_job(&app, post.serial, serde_json::json!({ "action": action, "platform": "tiktok", "username": post.username, "postId": id, "filePath": path, "caption": post.caption, "visibility": post.visibility })).await;
+    let result = crate::execute_job(&app, post.serial, serde_json::json!({ "action": action, "platform": post.platform, "username": post.username, "postId": id, "filePath": path, "caption": post.caption, "visibility": post.visibility })).await;
     match result {
         Ok(_) => db.post_status(id, "submitted", None),
         Err(e) => { db.post_status(id, failed_status(&e), Some(&e))?; Err(e) }
@@ -241,5 +245,9 @@ mod tests {
         db.post_status(two, "submitted", None).unwrap();
         assert!(db.claim_post(two, &["draft", "ready", "failed"], "preparing").is_err());
         assert!(create_draft(&db, aid, "image.png".into(), "Caption".into(), "public".into(), 12).is_err());
+        db.upsert_account("phone", "instagram", "one", AccountEvent::Seen).unwrap();
+        let ig = db.accounts(None).unwrap().into_iter().find(|a| a.platform == "instagram").unwrap().id;
+        assert!(create_draft(&db, ig, "clip.mp4".into(), "Caption".into(), "private".into(), 12).is_err());
+        assert!(create_draft(&db, ig, "clip.mp4".into(), "Caption".into(), "public".into(), 12).is_ok());
     }
 }

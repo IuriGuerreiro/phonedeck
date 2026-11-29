@@ -4,6 +4,7 @@ import { countFromLabel, videoIdentity, type VideoMeasurement } from "./video-me
 import type { Browser } from "../devices.ts";
 import { byDesc, byText, dismissSystemPrompts, findAny, labelRe, sleep, swipeUp, tap, tapAny } from "../ui.ts";
 import { checkScreen } from "../screen-check.ts";
+import { prepareTikTokPost, publishTikTokPost } from "./tiktok-posting.ts";
 import { NeedsAttention, type Platform } from "./types.ts";
 
 const PKG = "com.zhiliaoapp.musically";
@@ -175,8 +176,12 @@ export function parseProfileCount(text: string): number {
 
 export const tiktok: Platform = {
   id: "tiktok",
+  label: "TikTok",
   package: PKG,
   doubleTapLikes: true,
+  visibilities: ["private", "public"],
+  preparePost: prepareTikTokPost,
+  publishPost: publishTikTokPost,
 
   async openFeed(s, keyword) {
     const home = await goHome(s);
@@ -220,7 +225,7 @@ export const tiktok: Platform = {
     };
     return { username, following: await read(["Following", "A seguir", "Siguiendo"]),
       followers: await read(["Followers", "Follower", "Seguidores", "Seguidor"]),
-      likes: await read(["Likes", "Gostos", "Me gusta"]) };
+      likes: await read(["Likes", "Gostos", "Me gusta"]), posts: null };
   },
 
   async listAccounts(s) {

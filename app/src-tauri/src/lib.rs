@@ -1,3 +1,4 @@
+mod platforms;
 mod posting;
 mod rename;
 mod video_analytics;
@@ -91,7 +92,7 @@ async fn restart_worker(app: AppHandle) -> CmdResult<()> {
 
 /// Runs one job on one phone, records it in `job_runs`, and updates the
 /// account it was about (if any).
-/// `job` is e.g. `{ "action": "warmup", "platform": "tiktok", "username": "x", "minutes": 10 }`.
+/// `job` is e.g. `{ "action": "warmup", "platform": "tiktok", "username": "x", "minutes": 10 }` (platform: see `platforms::SUPPORTED`).
 #[tauri::command]
 async fn run_job(app: AppHandle, serial: String, job: Value) -> CmdResult<Value> {
     execute_job(&app, serial, job).await
@@ -131,8 +132,13 @@ pub(crate) async fn execute_job(app: &AppHandle, serial: String, job: Value) -> 
     if action == "account_analytics" {
         if let Ok(result) = &reply {
             let count = |key: &str| result[key].as_i64().filter(|v| *v >= 0).ok_or_else(|| format!("Invalid account metric: {key}"));
+            // Not every profile shows these (Instagram has no total likes): missing or null is fine.
+            let optional = |key: &str| match &result[key] {
+                Value::Null => Ok(None),
+                v => v.as_i64().filter(|v| *v >= 0).map(Some).ok_or_else(|| format!("Invalid account metric: {key}")),
+            };
             db.save_account_snapshot(&serial, job["platform"].as_str().ok_or("Missing platform")?,
-                job["username"].as_str().ok_or("Missing username")?, count("followers")?, count("following")?, count("likes")?).map_err(err)?;
+                job["username"].as_str().ok_or("Missing username")?, count("followers")?, count("following")?, optional("likes")?, optional("posts")?).map_err(err)?;
         }
     }
     reply.map_err(|e| e.message)

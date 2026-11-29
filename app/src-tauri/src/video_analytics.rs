@@ -41,13 +41,10 @@ impl Db {
     pub fn save_video_reading(&self, serial: &str, platform: &str, username: &str, videos: &[VideoMeasurement]) -> Result<(), String> {
         let mut ids = std::collections::HashSet::new();
         for v in videos {
-            if v.platform_video_id.is_empty() || !v.platform_video_id.bytes().all(|b| b.is_ascii_digit()) || !ids.insert(&v.platform_video_id) {
+            if !ids.insert(&v.platform_video_id) {
                 return Err("Invalid or duplicate video identity".into());
             }
-            let url = tauri::Url::parse(&v.url).map_err(|e| e.to_string())?;
-            if url.scheme() != "https" || url.host_str() != Some("www.tiktok.com") || !(url.path().eq_ignore_ascii_case(&format!("/@{username}/video/{}", v.platform_video_id)) || url.path().eq_ignore_ascii_case(&format!("/@{username}/photo/{}", v.platform_video_id))) {
-                return Err("Invalid TikTok video URL".into());
-            }
+            crate::platforms::check_video(platform, username, &v.platform_video_id, &v.url)?;
             if v.views < 0 || [v.likes, v.comments, v.shares, v.saves].into_iter().flatten().any(|n| n < 0) {
                 return Err("Video counts must be nonnegative".into());
             }

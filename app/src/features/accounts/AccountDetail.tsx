@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { accountsApi, type Account } from "@/data/accounts";
+import { platformLabel } from "@/data/platforms";
 import { deviceLabel, devicesApi, isReady, type Device } from "@/data/devices";
 import { api, type Usage } from "@/api";
 import { useSafety } from "@/settings/safety/store";
@@ -80,7 +81,7 @@ export function AccountDetail({ id }: { id: number }) {
             ) : (
               account.serial
             )}
-            · TikTok
+            · {platformLabel(account.platform)}
           </p>
         </div>
         <HealthBadge health={health} className="text-base" />
