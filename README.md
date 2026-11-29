@@ -1,16 +1,14 @@
-# PhoneDeck
+# Tapfleet
 
 Desktop app (Tauri + React + shadcn/ui + SQLite) that drives Android phones over USB with Appium.
 
 ```
 app/            Tauri desktop app (React UI in src/, Rust in src-tauri/)
 worker/         Node worker: starts Appium, runs phone jobs (WebdriverIO)
-mock-ui/        Sandbox for trying UI ideas with fake data (no Tauri)
 ```
 
 UI layout (`app/src`): one folder per sidebar page in `features/`, registered in
 `features/index.ts`. Real data goes through `data/` (wrappers over `api.ts`).
-Pages marked `preview: true` still use the sample data in `mocks/` and show a "Preview" badge.
 
 How it fits: React → Rust commands → SQLite. Rust starts the worker; the worker starts
 Appium and keeps one session per phone. Rust and the worker talk JSON lines over stdin/stdout.
@@ -26,9 +24,9 @@ npm run check   # typecheck, build, tests
 ```
 
 **Setup screen:** the app's **Setup** button checks Node, JDK, adb and Appium, and installs
-anything missing into `~/.local/share/com.sma.desktop/tools` (no sudo). It also adds the Linux
-USB rule (via pkexec) and walks each phone through setup. `SMA_DATA_DIRECTORY` moves the tools folder.
-Test the real downloads: `SMA_DATA_DIRECTORY=/tmp/x cargo test real_install -- --ignored --nocapture`
+anything missing into `~/.local/share/app.tapfleet.desktop/tools` (no sudo). It also adds the Linux
+USB rule (via pkexec) and walks each phone through setup. `TAPFLEET_DATA_DIRECTORY` moves the tools folder.
+Test the real downloads: `TAPFLEET_DATA_DIRECTORY=/tmp/x cargo test real_install -- --ignored --nocapture`
 (in `app/src-tauri`).
 
 Phone: enable USB debugging. On Xiaomi also enable **Install via USB** and
@@ -36,9 +34,11 @@ Phone: enable USB debugging. On Xiaomi also enable **Install via USB** and
 
 **Web access:** the app also serves its UI at `http://<this-pc>:1440` for browsers on other devices
 (same Wi-Fi or Tailscale). Copy the link with the token from **Settings → Web access**.
-`SMA_WEB_ADDR=127.0.0.1:1440` keeps it on this PC only; `SMA_WEB=0` turns it off.
+`TAPFLEET_WEB_ADDR=127.0.0.1:1440` keeps it on this PC only; `TAPFLEET_WEB=0` turns it off.
 The Devices page and Control room show each phone's live screen (scrcpy, installed from Setup):
 click and drag to tap and swipe, scroll to scroll, type to send text, Esc or right-click for Back.
 In dev builds the web page serves `app/dist`, so run `npm --prefix app run build` after UI changes.
 
-Logs: `~/.local/share/com.sma.desktop/logs/appium.log`. Database: `~/.local/share/com.sma.desktop/sma.db`.
+Logs: `~/.local/share/app.tapfleet.desktop/logs/appium.log`. Database: `~/.local/share/app.tapfleet.desktop/tapfleet.db`.
+Installs from before the rename (`com.sma.desktop`, `sma.db`) move over on first start.
+The old `SMA_*` env vars still work.

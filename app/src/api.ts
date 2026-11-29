@@ -80,6 +80,9 @@ export type Account = {
   status: "ok" | "needs_attention";
   note: string | null;
   lastWarmupAt: string | null;
+  captchas7d: number;
+  /** Failures that are about the account, not the PC or the connection. */
+  errors7d: number;
 };
 
 export type JobProgress = { serial: string; message: string };
@@ -126,7 +129,7 @@ export type SafetyLimits = {
   maxFollowsPerDay: number;
   maxMinutesPerDay: number;
   quietHoursOn: boolean;
-  /** "HH:MM", local time of the PC running PhoneDeck. */
+  /** "HH:MM", local time of the PC running Tapfleet. */
   quietStart: string;
   quietEnd: string;
   breaksOn: boolean;
@@ -166,7 +169,7 @@ export type Schedule = {
   groupId: number | null;
   /** 0 = Sunday … 6 = Saturday. */
   days: number[];
-  /** "HH:MM", local time of the PC running PhoneDeck. */
+  /** "HH:MM", local time of the PC running Tapfleet. */
   times: string[];
   minutes: number;
   /** Starts up to this many minutes late, at random. */
@@ -241,6 +244,8 @@ export const api = {
   setWarmup: (value: unknown) => invoke<void>("set_warmup", { value }),
   getSafety: () => invoke<SafetyLimits>("get_safety"),
   setSafety: (safety: SafetyLimits) => invoke<SafetyLimits>("set_safety", { safety }),
+  /** Minutes per local day ("YYYY-MM-DD"), oldest first. */
+  warmupDays: (days: number) => invoke<{ date: string; minutes: number }[]>("warmup_days", { days }),
   usageToday: (serial: string, username: string) => invoke<Usage>("usage_today", { serial, username }),
   webInfo: () => invoke<WebInfo>("web_info"),
   liveJobs: () => invoke<LiveJob[]>("live_jobs"),

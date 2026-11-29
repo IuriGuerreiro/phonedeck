@@ -7,7 +7,9 @@ import type { Browser } from "../devices.ts";
 const run = promisify(execFile);
 
 /** Where a draft's video sits on the phone while it is posted. */
-export const remoteVideo = (postId: number) => `/sdcard/Download/phonedeck-${postId}.mp4`;
+export const remoteVideo = (postId: number) => `/sdcard/Download/tapfleet-${postId}.mp4`;
+/** Name used before the rename to Tapfleet; a post prepared then may still have its copy there. */
+export const oldRemoteVideo = (postId: number) => `/sdcard/Download/phonedeck-${postId}.mp4`;
 
 /**
  * Copy the video to the phone and add it to the gallery. adb streams the file in chunks,

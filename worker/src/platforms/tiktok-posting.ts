@@ -13,7 +13,6 @@ const audience = (visibility: PostContent["visibility"]) => visibility === "priv
   ? ["Only you can view this post", "Só tu podes ver esta publicação", "Only you", "Apenas tu", "Solo tú"]
   : ["Everyone can view this post", "Todos podem ver esta publicação", "Everyone", "Todos"];
 
-
 export async function prepareTikTokPost(s: Browser, serial: string, content: PostContent): Promise<{ ready: true }> {
   const remotePath = remoteVideo(content.postId);
   await pushVideo(s, serial, content.filePath, remotePath);

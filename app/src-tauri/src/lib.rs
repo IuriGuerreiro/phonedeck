@@ -1,5 +1,6 @@
 mod platforms;
 mod posting;
+mod rename;
 mod video_analytics;
 mod adb;
 mod db;
@@ -233,6 +234,12 @@ fn set_group_member(db: State<'_, Db>, group_id: i64, account_id: i64, member: b
     db.set_group_member(group_id, account_id, member)
 }
 
+/// Warm-up minutes per day, for the dashboard chart.
+#[tauri::command(async)]
+fn warmup_days(db: State<'_, Db>, days: Option<u32>) -> CmdResult<Vec<db::DayMinutes>> {
+    db.warmup_days(days.unwrap_or(7))
+}
+
 /// Accounts on one phone, or on every phone when `serial` is omitted.
 #[tauri::command(async)]
 fn list_accounts(db: State<'_, Db>, serial: Option<String>) -> CmdResult<Vec<Account>> {
@@ -310,11 +317,15 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            let data_dir = app.path().app_data_dir()?;
+            // Before the window opens: its webview data lives in this dir too.
+            let data_dir = rename::data_dir(app.path().app_data_dir()?);
             std::fs::create_dir_all(&data_dir)?;
+            if let Some(config) = app.config().app.windows.first() {
+                tauri::WebviewWindowBuilder::from_config(app.handle(), config)?.build()?;
+            }
             setup::init(&data_dir);
             app.manage(posting::Media::new(data_dir.join("posting"))?);
-            app.manage(Db::open(&data_dir.join("sma.db"))?);
+            app.manage(Db::open(&rename::db_path(&data_dir))?);
 
             // Before the worker: its progress events update this.
             app.manage(live::Live::default());
@@ -353,6 +364,7 @@ pub fn run() {
             get_warmup,
             set_warmup,
             usage_today,
+            warmup_days,
             save_group,
             delete_group,
             set_group_member,

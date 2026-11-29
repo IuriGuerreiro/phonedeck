@@ -1,9 +1,8 @@
 import { Suspense, useEffect, useState } from "react";
-import { FlaskConical, Moon, RotateCcw, Settings, Smartphone, Sun } from "lucide-react";
+import { Menu, Moon, RotateCcw, Settings, Smartphone, Sun, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { api, type WorkerStatus } from "@/api";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { features, type Feature } from "@/features";
@@ -13,7 +12,7 @@ import { SettingsProvider, useSettings } from "@/settings/SettingsContext";
 import { setupApi } from "@/setup/api";
 import { WebAuthGate } from "@/components/WebAuthGate";
 
-/** Opened when the hash names no page. A real page, not a preview. */
+/** Opened when the hash names no page. */
 const HOME = "devices";
 
 /** Feature id from the hash. "#devices/R58N" opens "devices"; the page reads the rest. */
@@ -41,11 +40,14 @@ function Shell() {
   const theme = useResolvedTheme();
   // The open page lives in the URL hash so a reload stays on it.
   const [id, setId] = useState(currentHash);
-  // Bumped by Reset to remount the page with fresh state.
-  const [resetCount, setResetCount] = useState(0);
+  // Small screens only: the sidebar as a slide-over menu.
+  const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
-    const onHash = () => setId(currentHash());
+    const onHash = () => {
+      setId(currentHash());
+      setMenuOpen(false);
+    };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
@@ -63,18 +65,30 @@ function Shell() {
   const active = features.find((f) => f.id === id) ?? features.find((f) => f.id === HOME)!;
   const Page = active.page;
 
-  function reset() {
-    active.reset?.();
-    setResetCount((n) => n + 1);
-    toast.success("Sample data reset");
-  }
-
   return (
-    <div className="flex min-h-screen bg-background text-foreground">
-      <aside className="flex w-60 shrink-0 flex-col gap-4 border-r bg-sidebar p-3">
+    <div className="flex min-h-screen flex-col bg-background text-foreground md:flex-row">
+      {/* Small screens: a top bar with a menu button instead of the fixed sidebar. */}
+      <header className="sticky top-0 z-30 flex items-center gap-2 border-b bg-sidebar px-3 py-2 md:hidden">
+        <Button variant="ghost" size="icon-sm" aria-label="Open menu" onClick={() => setMenuOpen(true)}>
+          <Menu />
+        </Button>
+        <Smartphone className="size-5" />
+        <div className="flex-1 truncate text-sm font-semibold">Tapfleet · {active.label}</div>
+      </header>
+      {menuOpen && <div className="fixed inset-0 z-40 bg-black/50 md:hidden" onClick={() => setMenuOpen(false)} />}
+      <aside
+        className={cn(
+          "fixed inset-y-0 left-0 z-50 w-60 shrink-0 flex-col gap-4 overflow-y-auto border-r bg-sidebar p-3",
+          "md:sticky md:top-0 md:z-auto md:flex md:h-screen",
+          menuOpen ? "flex" : "hidden",
+        )}
+      >
         <div className="flex items-center gap-2 px-2 pt-1">
           <Smartphone className="size-5" />
-          <div className="text-sm font-semibold leading-tight">PhoneDeck</div>
+          <div className="flex-1 text-sm font-semibold leading-tight">Tapfleet</div>
+          <Button variant="ghost" size="icon-sm" className="md:hidden" aria-label="Close menu" onClick={() => setMenuOpen(false)}>
+            <X />
+          </Button>
         </div>
         {groupFeatures(features).map(([group, items]) => (
           <nav key={group} className="flex flex-col gap-0.5">
@@ -91,11 +105,6 @@ function Shell() {
                 <f.icon className="size-4 shrink-0" />
                 <span className="flex-1 truncate">{f.label}</span>
                 {f.useCount && <CountBadge useCount={f.useCount} />}
-                {f.preview && (
-                  <Badge variant="outline" title="Sample data, not connected yet">
-                    Preview
-                  </Badge>
-                )}
               </a>
             ))}
           </nav>
@@ -103,7 +112,10 @@ function Shell() {
         <EngineStatus />
         <div className="flex items-center gap-1">
           <button
-            onClick={() => openSettings()}
+            onClick={() => {
+              setMenuOpen(false);
+              openSettings();
+            }}
             className="flex flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm text-sidebar-foreground hover:bg-sidebar-accent"
           >
             <Settings className="size-4" /> Settings
@@ -118,23 +130,10 @@ function Shell() {
           </Button>
         </div>
       </aside>
-      <main className="min-w-0 flex-1 p-6">
+      <main className="min-w-0 flex-1 p-4 md:p-6">
         <div className={cn("mx-auto flex flex-col gap-4", !active.wide && "max-w-5xl")}>
-          {active.preview && (
-            <div className="flex items-center gap-3 rounded-lg border border-dashed bg-muted/40 px-3 py-2 text-sm">
-              <FlaskConical className="size-4 shrink-0 text-muted-foreground" />
-              <span className="flex-1 text-muted-foreground">
-                Preview: this page shows sample data. It is not connected to your phones yet.
-              </span>
-              {active.reset && (
-                <Button variant="ghost" size="sm" onClick={reset} title="Reset sample data">
-                  <RotateCcw /> Reset
-                </Button>
-              )}
-            </div>
-          )}
           <Suspense fallback={<p className="text-sm text-muted-foreground">Loading…</p>}>
-            <Page key={`${active.id}-${resetCount}`} />
+            <Page key={active.id} />
           </Suspense>
         </div>
       </main>
