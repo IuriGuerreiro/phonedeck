@@ -221,6 +221,16 @@ async fn dispatch(app: &AppHandle, name: &str, a: Value) -> Result<Reply, String
         "restart_worker" => to_json(crate::restart_worker(app.clone()).await),
         "run_job" => to_json(crate::execute_job(app, arg(&a, "serial")?, arg(&a, "job")?).await),
         "stop_job" => to_json(crate::stop_job(app.state(), arg(&a, "serial")?).await),
+        "control_sale_listing" => to_json(crate::selling::control_sale_listing(app.clone(), arg(&a, "id")?, arg(&a, "operation")?).await),
+        "upload_sale_photo" => {
+            let (id, offset, data) = (arg(&a, "id")?, arg(&a, "offset")?, arg(&a, "data")?);
+            to_json(blocking(app, move |x| crate::selling::upload_sale_photo(x.state(), x.state(), id, offset, data)).await?)
+        }
+        "list_sale_items" => to_json(blocking(app, |x| crate::selling::list_sale_items(x.state())).await?),
+        "create_sale_item" => {
+            let draft = arg(&a, "draft")?;
+            to_json(blocking(app, move |x| crate::selling::create_sale_item(x.state(), draft)).await?)
+        }
         "list_posts" => to_json(blocking(app, |x| crate::posting::list_posts(x.state())).await?),
         "create_post" => {
             let (account_id, name, caption, visibility, bytes) = (arg(&a, "accountId")?, arg(&a, "name")?, arg(&a, "caption")?, arg(&a, "visibility")?, arg(&a, "bytes")?);

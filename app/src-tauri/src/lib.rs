@@ -1,3 +1,4 @@
+mod selling;
 mod platforms;
 mod posting;
 mod rename;
@@ -324,6 +325,7 @@ pub fn run() {
                 tauri::WebviewWindowBuilder::from_config(app.handle(), config)?.build()?;
             }
             setup::init(&data_dir);
+            app.manage(selling::SaleMedia::new(data_dir.join("selling"))?);
             app.manage(posting::Media::new(data_dir.join("posting"))?);
             app.manage(Db::open(&rename::db_path(&data_dir))?);
 
@@ -371,6 +373,10 @@ pub fn run() {
             list_accounts,
             account_snapshots,
             video_analytics::video_readings,
+            selling::list_sale_items,
+            selling::create_sale_item,
+            selling::upload_sale_photo,
+            selling::control_sale_listing,
             posting::list_posts,
             posting::create_post,
             posting::upload_post_chunk,

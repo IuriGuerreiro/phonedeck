@@ -1,3 +1,4 @@
+import { feature as selling } from "./selling";
 import type { Feature } from "./types";
 import { feature as activity } from "./activity";
 import { feature as accounts } from "./accounts";
@@ -24,5 +25,6 @@ export const features: Feature[] = [
   accounts,
   schedule,
   posting,
+  selling,
   setup,
 ];
