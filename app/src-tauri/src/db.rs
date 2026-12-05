@@ -164,6 +164,31 @@ const MIGRATIONS: &[&str] = &[r#"
     DROP TABLE account_snapshots;
     ALTER TABLE account_snapshots_new RENAME TO account_snapshots;
     CREATE INDEX account_snapshots_account ON account_snapshots(account_id, id);
+"#, r#"
+    CREATE TABLE sale_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 200),
+        description TEXT NOT NULL,
+        price_minor INTEGER NOT NULL CHECK(price_minor > 0),
+        currency TEXT NOT NULL CHECK(currency IN ('EUR','GBP','USD')),
+        condition TEXT NOT NULL CHECK(condition IN ('new','like_new','good','fair','for_parts')),
+        sold INTEGER NOT NULL DEFAULT 0 CHECK(sold IN (0,1))
+    );
+    CREATE TABLE sale_listings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        item_id INTEGER NOT NULL REFERENCES sale_items(id) ON DELETE CASCADE,
+        marketplace TEXT NOT NULL CHECK(marketplace IN ('ebay','vinted','wallapop','olx')),
+        transport TEXT NOT NULL CHECK(transport IN ('phone','api')),
+        status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','preparing','ready','publishing','published','uncertain','ended','failed')),
+        CHECK(transport = 'phone' OR marketplace = 'ebay'),
+        UNIQUE(item_id, marketplace)
+    );
+"#, r#"
+    ALTER TABLE sale_listings ADD COLUMN serial TEXT;
+    ALTER TABLE sale_listings ADD COLUMN remote_url TEXT;
+    ALTER TABLE sale_listings ADD COLUMN error TEXT;
+    ALTER TABLE sale_listings ADD COLUMN operation TEXT;
+    ALTER TABLE sale_items ADD COLUMN photo_bytes INTEGER NOT NULL DEFAULT 0;
 "#];
 
 #[derive(Serialize)]
@@ -239,6 +264,8 @@ impl Db {
         )?;
         conn.execute("UPDATE posts SET status = 'failed', error = 'App closed during preparation. Prepare this draft again.' WHERE status IN ('preparing', 'ready')", [])?;
         conn.execute("UPDATE posts SET status = 'uncertain', error = 'App closed while publishing. Check the app on the phone before posting again.' WHERE status = 'publishing'", [])?;
+        conn.execute("UPDATE sale_listings SET status='failed', error='App closed during preparation. Prepare again.' WHERE status IN ('preparing','ready')", [])?;
+        conn.execute("UPDATE sale_listings SET status='uncertain', error='App closed during a remote change. Check Wallapop before retrying.' WHERE status='publishing'", [])?;
         Ok(Self(Mutex::new(conn)))
     }
 

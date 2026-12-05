@@ -1,3 +1,4 @@
+import { prepareWallapop, finishWallapopPreparation, publishWallapop, deleteWallapop, type ListingContent } from "./marketplaces/wallapop.ts";
 // Phone actions. Each takes the job payload and returns a small result.
 import { oldRemoteVideo, remoteVideo } from "./platforms/posting.ts";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -47,7 +48,13 @@ const MAX_STUCK_SWIPES = 3;
 
 const preparedPosts = new Map<string, PostContent>();
 
+const pendingListings = new Map<string, number>();
+const preparedListings = new Map<string, ListingContent>();
+
 export type Job =
+  | ({ action: "prepare_listing" | "finish_listing"; serial: string } & ListingContent)
+  | { action: "publish_listing"; serial: string; listingId: number }
+  | { action: "delete_listing"; serial: string; remoteUrl: string }
   | ({ action: "prepare_post"; serial: string; platform: string; username: string } & PostContent)
   | { action: "publish_post"; serial: string; platform: string; username: string; postId: number }
   | ({ action: "post_video"; serial: string; platform: string; username: string } & PostContent)
@@ -62,6 +69,35 @@ export type Job =
 
 export function runJob(job: Job): Promise<unknown> {
   switch (job.action) {
+    case "finish_listing":
+    case "prepare_listing":
+      return withJobDevice(job, async (s) => {
+        progress(job.serial, "Preparing Wallapop listing…");
+        if (job.action === "finish_listing" && pendingListings.get(job.serial) !== job.listingId) throw new Error("This listing is no longer open on the phone. Prepare it again.");
+        const result = job.action === "finish_listing" ? await finishWallapopPreparation(s, job) : await prepareWallapop(s, job.serial, job, () => pendingListings.set(job.serial, job.listingId));
+        pendingListings.delete(job.serial);
+        preparedListings.set(job.serial, job);
+        return result;
+      });
+    case "publish_listing":
+      return withJobDevice(job, async (s) => {
+        let pressed = false;
+        try {
+          const prepared = preparedListings.get(job.serial);
+          if (!prepared || prepared.listingId !== job.listingId) throw new Error("Prepare this listing again before publishing");
+          preparedListings.delete(job.serial);
+          progress(job.serial, "Publishing Wallapop listing…");
+          return await publishWallapop(s, prepared, () => { pressed = true; });
+        } catch (error) {
+          if (!pressed && error instanceof Error) error.message = `Not posted: ${error.message}`;
+          throw error;
+        }
+      });
+    case "delete_listing":
+      return withJobDevice(job, async (s) => {
+        progress(job.serial, "Deleting Wallapop listing…");
+        return deleteWallapop(s, job.remoteUrl);
+      });
     case "prepare_post":
       return withJobDevice(job, (s) => guard(s, job, async () => {
         const p = postingPlatform(job);
@@ -174,6 +210,8 @@ function withJobDevice<T>(job: Job, fn: (s: Browser) => Promise<T>): Promise<T> 
   return withDevice(job.serial, (s) => {
     // Queued before another job got blocked: the screen is still waiting for a person.
     if ((blocks.get(job.serial) ?? 0) !== epoch) throw new Error("Phone on hold: an earlier job needs attention.");
+    if (job.action !== "finish_listing") pendingListings.delete(job.serial);
+    if (job.action !== "publish_listing") preparedListings.delete(job.serial);
     if (job.action !== "publish_post") preparedPosts.delete(job.serial);
     return fn(s);
   });
