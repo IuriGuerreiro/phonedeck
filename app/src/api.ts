@@ -25,13 +25,39 @@ export type JobRun = {
 };
 
 /** Platforms with account automation. Same list as platforms.rs and worker/src/platforms. */
-export type PlatformId = "tiktok" | "instagram";
+export type PlatformId = "tiktok" | "instagram" | "facebook";
 
 export type Group = { id: number; name: string; keywords: string[]; accountIds: number[] };
 
 export type PostVisibility = "private" | "public";
 export type PostStatus = "uploading" | "draft" | "preparing" | "ready" | "publishing" | "submitted" | "failed" | "uncertain";
 export type Post = { id: number; accountId: number; username: string; serial: string; platform: PlatformId; name: string; caption: string; visibility: PostVisibility; bytes: number; status: PostStatus; error: string | null; createdAt: string };
+
+/** A draft planned for later (src-tauri/src/post_schedule.rs). */
+export type ScheduledPost = {
+  postId: number;
+  accountId: number;
+  username: string;
+  serial: string;
+  platform: PlatformId;
+  name: string;
+  caption: string;
+  visibility: PostVisibility;
+  /** Seconds since the Unix epoch. */
+  runAt: number;
+  approved: boolean;
+  status: "scheduled" | "posting" | "posted" | "failed" | "missed" | "cancelled";
+  note: string | null;
+  /** Status of the post itself: "uncertain" means it may be live although the plan failed. */
+  postStatus: string;
+};
+
+/** Settings → Assistants (src-tauri/src/mcp.rs). */
+export type McpInfo = {
+  settings: { enabled: boolean; approvePublic: boolean };
+  serverPath: string;
+  error: string | null;
+};
 
 export type VideoMeasurement = {
   platformVideoId: string;
@@ -108,6 +134,7 @@ export type LiveJob = {
   serial: string;
   runId: number;
   action: string;
+  platform: PlatformId | null;
   username: string | null;
   /** ms since epoch */
   startedAt: number;
@@ -180,6 +207,8 @@ export type UpcomingRun = { scheduleId: number; name: string; date: string; at: 
 
 export type ScheduleRunResult = {
   account: string;
+  /** Missing in runs from before Facebook. */
+  platform?: PlatformId | null;
   serial: string;
   result: "ok" | "skipped" | "error";
   note: string;
@@ -209,6 +238,13 @@ export const api = {
   preparePost: (id: number) => invoke<void>("prepare_post", { id }),
   postNow: (id: number) => invoke<void>("post_now", { id }),
   publishPost: (id: number) => invoke<void>("publish_post", { id }),
+  listScheduledPosts: () => invoke<ScheduledPost[]>("list_scheduled_posts"),
+  /** `runAt` is the time shown to the user: approving fails if it was moved since. */
+  approveScheduledPost: (id: number, runAt: number) => invoke<void>("approve_scheduled_post", { id, runAt }),
+  cancelScheduledPost: (id: number) => invoke<void>("cancel_scheduled_post", { id }),
+  dismissScheduledPost: (id: number) => invoke<void>("dismiss_scheduled_post", { id }),
+  mcpInfo: () => invoke<McpInfo>("mcp_info"),
+  setMcp: (settings: McpInfo["settings"]) => invoke<void>("set_mcp", { settings }),
   listGroups: () => invoke<Group[]>("list_groups"),
   saveGroup: (group: { id: number | null; name: string; keywords: string[] }) => invoke<void>("save_group", group),
   deleteGroup: (id: number) => invoke<void>("delete_group", { id }),
@@ -247,7 +283,7 @@ export const api = {
   setSafety: (safety: SafetyLimits) => invoke<SafetyLimits>("set_safety", { safety }),
   /** Minutes per local day ("YYYY-MM-DD"), oldest first. */
   warmupDays: (days: number) => invoke<{ date: string; minutes: number }[]>("warmup_days", { days }),
-  usageToday: (serial: string, username: string) => invoke<Usage>("usage_today", { serial, username }),
+  usageToday: (serial: string, platform: PlatformId, username: string) => invoke<Usage>("usage_today", { serial, platform, username }),
   webInfo: () => invoke<WebInfo>("web_info"),
   liveJobs: () => invoke<LiveJob[]>("live_jobs"),
   recentRuns: (limit = 50) => invoke<JobRun[]>("recent_runs", { limit }),

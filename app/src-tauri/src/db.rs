@@ -189,6 +189,30 @@ const MIGRATIONS: &[&str] = &[r#"
     ALTER TABLE sale_listings ADD COLUMN error TEXT;
     ALTER TABLE sale_listings ADD COLUMN operation TEXT;
     ALTER TABLE sale_items ADD COLUMN photo_bytes INTEGER NOT NULL DEFAULT 0;
+"#, r#"
+    CREATE TABLE post_schedules (
+        post_id  INTEGER PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE,
+        run_at   INTEGER NOT NULL,            -- seconds since the Unix epoch
+        approved INTEGER NOT NULL,
+        status   TEXT NOT NULL CHECK(status IN ('scheduled', 'posting', 'posted', 'failed', 'missed', 'cancelled')),
+        note     TEXT
+    );
+"#, r#"
+    -- Snapshots now go with their account. Left behind, they showed up under the next account that got the same id.
+    CREATE TABLE account_snapshots_new (
+        id INTEGER PRIMARY KEY,
+        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        captured_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        followers INTEGER NOT NULL CHECK(followers >= 0),
+        following INTEGER NOT NULL CHECK(following >= 0),
+        likes INTEGER CHECK(likes >= 0),
+        posts INTEGER CHECK(posts >= 0)
+    );
+    INSERT INTO account_snapshots_new(id, account_id, captured_at, followers, following, likes, posts)
+        SELECT id, account_id, captured_at, followers, following, likes, posts FROM account_snapshots WHERE account_id IN (SELECT id FROM accounts);
+    DROP TABLE account_snapshots;
+    ALTER TABLE account_snapshots_new RENAME TO account_snapshots;
+    CREATE INDEX account_snapshots_account ON account_snapshots(account_id, id);
 "#];
 
 #[derive(Serialize)]
@@ -264,6 +288,7 @@ impl Db {
         )?;
         conn.execute("UPDATE posts SET status = 'failed', error = 'App closed during preparation. Prepare this draft again.' WHERE status IN ('preparing', 'ready')", [])?;
         conn.execute("UPDATE posts SET status = 'uncertain', error = 'App closed while publishing. Check the app on the phone before posting again.' WHERE status = 'publishing'", [])?;
+        conn.execute("UPDATE post_schedules SET status = 'failed', note = 'App closed while publishing. Check the app on the phone before posting again.' WHERE status = 'posting'", [])?;
         conn.execute("UPDATE sale_listings SET status='failed', error='App closed during preparation. Prepare again.' WHERE status IN ('preparing','ready')", [])?;
         conn.execute("UPDATE sale_listings SET status='uncertain', error='App closed during a remote change. Check Wallapop before retrying.' WHERE status='publishing'", [])?;
         Ok(Self(Mutex::new(conn)))
@@ -367,7 +392,7 @@ impl Db {
     }
 
     /// Likes, follows and minutes from this account's finished warm-ups today (local day).
-    pub fn usage_today(&self, serial: &str, username: &str) -> Result<crate::safety::Usage, String> {
+    pub fn usage_today(&self, serial: &str, platform: &str, username: &str) -> Result<crate::safety::Usage, String> {
         self.conn()
             .query_row(
                 "SELECT COALESCE(SUM(json_extract(result, '$.likes')), 0),
@@ -379,8 +404,9 @@ impl Db {
                  FROM job_runs
                  WHERE serial = ?1 AND action = 'warmup' AND finished_at IS NOT NULL
                    AND json_extract(payload, '$.username') = ?2
+                   AND COALESCE(json_extract(payload, '$.platform'), 'tiktok') = ?3
                    AND date(started_at, 'localtime') = date('now', 'localtime')",
-                params![serial, username],
+                params![serial, username, platform],
                 |r| {
                     Ok(crate::safety::Usage {
                         likes: r.get::<_, i64>(0)?.max(0) as u32,
@@ -660,10 +686,17 @@ mod tests {
         for sql in &MIGRATIONS[..3] { conn.execute_batch(sql).unwrap(); }
         conn.pragma_update(None, "user_version", 3).unwrap();
         conn.execute("INSERT INTO accounts(serial, platform, username) VALUES ('A','tiktok','existing')", []).unwrap();
+        conn.execute("INSERT INTO account_snapshots(account_id, followers, following, likes) VALUES (1, 10, 3, 100), (99, 1, 1, 1)", []).unwrap();
         migrate(&mut conn).unwrap();
         migrate(&mut conn).unwrap();
         let count: i64 = conn.query_row("SELECT count(*) FROM accounts", [], |r| r.get(0)).unwrap();
         assert_eq!(count, 1);
+        let likes: i64 = conn.query_row("SELECT likes FROM account_snapshots WHERE account_id = 1 AND followers = 10", [], |r| r.get(0)).unwrap();
+        assert_eq!(likes, 100);
+        conn.execute("INSERT INTO account_snapshots(account_id, followers, following, likes) VALUES (1, 11, 3, NULL)", []).unwrap();
+        // The one without an account is gone.
+        let count: i64 = conn.query_row("SELECT count(*) FROM account_snapshots", [], |r| r.get(0)).unwrap();
+        assert_eq!(count, 2);
         let count: i64 = conn.query_row("SELECT count(*) FROM account_groups", [], |r| r.get(0)).unwrap();
         assert_eq!(count, 0);
     }
@@ -689,7 +722,13 @@ mod tests {
         assert!(rows[0].captured_at.ends_with('Z'));
         assert!(db.save_account_snapshot("A", "tiktok", "one", -1, 0, Some(0), None).is_err());
         assert!(db.save_account_snapshot("A", "instagram", "one", 1, 0, None, Some(-1)).is_err());
+        db.save_account_snapshot("B", "tiktok", "two", 5, 1, None, None).unwrap();
         for a in db.accounts(Some("A")).unwrap() { db.delete_account(a.id).unwrap(); }
+        assert_eq!(db.account_snapshots().unwrap().len(), 1);
+        // The last account's id is given out again. Its history must not be.
+        let two = db.accounts(Some("B")).unwrap().remove(0);
+        db.delete_account(two.id).unwrap();
+        db.upsert_account("B", "facebook", "three", AccountEvent::Seen).unwrap();
         assert!(db.account_snapshots().unwrap().is_empty());
     }
 
@@ -729,7 +768,7 @@ mod tests {
                 [id],
             )
             .unwrap();
-        assert_eq!(db.usage_today("A", "ana").unwrap().minutes, 13);
+        assert_eq!(db.usage_today("A", "tiktok", "ana").unwrap().minutes, 13);
     }
 
     #[test]

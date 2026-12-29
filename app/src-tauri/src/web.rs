@@ -148,11 +148,15 @@ struct MirrorQuery {
 }
 
 fn authorized(ctx: &Ctx, headers: &HeaderMap, query: Option<&str>) -> bool {
-    let bearer = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "));
-    bearer.or(query).is_some_and(|t| same(t.as_bytes(), ctx.token.as_bytes()))
+    bearer(headers).or(query).is_some_and(|t| same(t.as_bytes(), ctx.token.as_bytes()))
+}
+
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "))
+}
+
+pub(crate) fn has_bearer(headers: &HeaderMap, token: &str) -> bool {
+    bearer(headers).is_some_and(|t| same(t.as_bytes(), token.as_bytes()))
 }
 
 /// Compare without stopping at the first difference, so timing doesn't leak the token.
@@ -190,12 +194,12 @@ async fn command(State(ctx): State<Ctx>, Path(name): Path<String>, headers: Head
     }
 }
 
-enum Reply {
+pub(crate) enum Reply {
     Json(Value),
     Bytes(Vec<u8>),
 }
 
-fn arg<T: DeserializeOwned>(args: &Value, key: &str) -> Result<T, String> {
+pub(crate) fn arg<T: DeserializeOwned>(args: &Value, key: &str) -> Result<T, String> {
     serde_json::from_value(args.get(key).cloned().unwrap_or(Value::Null)).map_err(|e| format!("Bad argument `{key}`: {e}"))
 }
 
@@ -204,13 +208,13 @@ fn to_json<T: Serialize>(r: Result<T, String>) -> Result<Reply, String> {
 }
 
 /// Runs blocking work (adb, SQLite) off the async threads.
-async fn blocking<T: Send + 'static>(app: &AppHandle, f: impl FnOnce(&AppHandle) -> T + Send + 'static) -> Result<T, String> {
+pub(crate) async fn blocking<T: Send + 'static>(app: &AppHandle, f: impl FnOnce(&AppHandle) -> T + Send + 'static) -> Result<T, String> {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || f(&app)).await.map_err(|e| e.to_string())
 }
 
 /// The same commands the window can call (see `generate_handler!` in lib.rs).
-async fn dispatch(app: &AppHandle, name: &str, a: Value) -> Result<Reply, String> {
+pub(crate) async fn dispatch(app: &AppHandle, name: &str, a: Value) -> Result<Reply, String> {
     match name {
         "list_devices" => to_json(blocking(app, |x| crate::list_devices(x.state())).await?),
         "rename_device" => {
@@ -255,6 +259,24 @@ async fn dispatch(app: &AppHandle, name: &str, a: Value) -> Result<Reply, String
         "prepare_post" => to_json(crate::posting::prepare_post(app.clone(), arg(&a, "id")?).await),
         "publish_post" => to_json(crate::posting::publish_post(app.clone(), arg(&a, "id")?).await),
         "post_now" => to_json(crate::posting::post_now(app.clone(), arg(&a, "id")?).await),
+        "list_scheduled_posts" => to_json(blocking(app, |x| crate::post_schedule::list_scheduled_posts(x.state())).await?),
+        "approve_scheduled_post" => {
+            let (id, run_at) = (arg(&a, "id")?, arg(&a, "runAt")?);
+            to_json(blocking(app, move |x| crate::post_schedule::approve_scheduled_post(x.state(), id, run_at)).await?)
+        }
+        "cancel_scheduled_post" => {
+            let id = arg(&a, "id")?;
+            to_json(blocking(app, move |x| crate::post_schedule::cancel_scheduled_post(x.state(), id)).await?)
+        }
+        "dismiss_scheduled_post" => {
+            let id = arg(&a, "id")?;
+            to_json(blocking(app, move |x| crate::post_schedule::dismiss_scheduled_post(x.state(), id)).await?)
+        }
+        "mcp_info" => to_json(blocking(app, |x| crate::mcp::mcp_info(x.state(), x.state())).await?),
+        "set_mcp" => {
+            let settings = arg(&a, "settings")?;
+            to_json(blocking(app, move |x| crate::mcp::set_mcp(x.state(), settings)).await?)
+        }
         "video_readings" => to_json(blocking(app, |x| crate::video_analytics::video_readings(x.state())).await?),
         "account_snapshots" => to_json(blocking(app, |x| crate::account_snapshots(x.state())).await?),
         "list_groups" => to_json(blocking(app, |x| crate::list_groups(x.state())).await?),
@@ -305,8 +327,8 @@ async fn dispatch(app: &AppHandle, name: &str, a: Value) -> Result<Reply, String
             to_json(blocking(app, move |x| crate::set_safety(x.state(), safety)).await?)
         }
         "usage_today" => {
-            let (serial, username): (String, String) = (arg(&a, "serial")?, arg(&a, "username")?);
-            to_json(blocking(app, move |x| crate::usage_today(x.state(), serial, username)).await?)
+            let (serial, platform, username): (String, String, String) = (arg(&a, "serial")?, arg(&a, "platform")?, arg(&a, "username")?);
+            to_json(blocking(app, move |x| crate::usage_today(x.state(), serial, platform, username)).await?)
         }
         "warmup_days" => {
             let days: Option<u32> = arg(&a, "days")?;
@@ -461,7 +483,7 @@ fn load_or_create_token(data_dir: &FsPath) -> String {
     token
 }
 
-fn random_hex(n: usize) -> String {
+pub(crate) fn random_hex(n: usize) -> String {
     use std::io::Read;
     let mut buf = vec![0u8; n];
     let ok = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut buf)).is_ok();
@@ -509,6 +531,16 @@ mod tests {
         assert!(same(b"abc", b"abc"));
         assert!(!same(b"abc", b"abd"));
         assert!(!same(b"abc", b"abcd"));
+    }
+
+    #[test]
+    fn reads_the_token_from_the_header_only() {
+        let mut h = HeaderMap::new();
+        assert!(!has_bearer(&h, "abc"));
+        h.insert(header::AUTHORIZATION, "Bearer abd".parse().unwrap());
+        assert!(!has_bearer(&h, "abc"));
+        h.insert(header::AUTHORIZATION, "Bearer abc".parse().unwrap());
+        assert!(has_bearer(&h, "abc"));
     }
 
     #[test]

@@ -5,6 +5,7 @@ Desktop app (Tauri + React + shadcn/ui + SQLite) that drives Android phones over
 ```
 app/            Tauri desktop app (React UI in src/, Rust in src-tauri/)
 worker/         Node worker: starts Appium, runs phone jobs (WebdriverIO)
+mcp/            MCP server: lets AI assistants see stats and schedule posts
 ```
 
 UI layout (`app/src`): one folder per sidebar page in `features/`, registered in
@@ -36,7 +37,7 @@ Select destinations, choose one MP4 and enter a shared description. Check **Cust
 any account that needs its own text. Check the audience shown beside each account before
 posting. Tapfleet uses the apps signed in on your connected phones. Sync accounts
 from **Accounts** first. Only platforms supported by the phone automation worker are
-available. TikTok defaults to **Only you**. Instagram uses **Everyone**.
+available. TikTok and Facebook default to **Only you**. Instagram uses **Everyone**.
 
 You can save drafts for multiple accounts. The drafts share the uploaded video locally
 when the filesystem supports hard links.
@@ -59,6 +60,9 @@ Phone: enable USB debugging. On Xiaomi also enable **Install via USB** and
 Use **Devices → Live** to see all connected screens, or open a single phone’s details.
 Install scrcpy from Setup. Click and drag to tap and swipe, scroll to scroll, type to send text, Esc or right-click for Back.
 In dev builds the web page serves `app/dist`, so run `npm --prefix app run build` after UI changes.
+
+**AI assistants:** Claude, Codex and others can list accounts, read statistics and schedule posts.
+Off by default; public posts wait for your approval. See [mcp/README.md](mcp/README.md).
 
 Logs: `~/.local/share/app.tapfleet.desktop/logs/appium.log`. Database: `~/.local/share/app.tapfleet.desktop/tapfleet.db`.
 Installs from before the rename (`com.sma.desktop`, `sma.db`) move over on first start.

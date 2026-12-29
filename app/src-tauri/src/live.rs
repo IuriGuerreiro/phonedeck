@@ -9,6 +9,7 @@ pub struct LiveJob {
     pub serial: String,
     pub run_id: i64,
     pub action: String,
+    pub platform: Option<String>,
     pub username: Option<String>,
     /// Milliseconds since the Unix epoch.
     pub started_at: u64,
@@ -30,13 +31,14 @@ impl Live {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn start(&self, serial: &str, run_id: i64, action: &str, username: Option<&str>) {
+    pub fn start(&self, serial: &str, run_id: i64, action: &str, platform: Option<&str>, username: Option<&str>) {
         self.map().insert(
             serial.to_string(),
             LiveJob {
                 serial: serial.to_string(),
                 run_id,
                 action: action.to_string(),
+                platform: platform.map(str::to_string),
                 username: username.map(str::to_string),
                 started_at: now_ms(),
                 progress: None,
@@ -72,13 +74,13 @@ mod tests {
     #[test]
     fn tracks_one_job_per_phone() {
         let live = Live::default();
-        live.start("A", 1, "warmup", Some("ana"));
+        live.start("A", 1, "warmup", Some("tiktok"), Some("ana"));
         live.progress("A", "Video 3");
         live.progress("B", "ignored");
         assert_eq!(live.all().len(), 1);
         assert_eq!(live.all()[0].progress.as_deref(), Some("Video 3"));
 
-        live.start("A", 2, "swipe_up", None);
+        live.start("A", 2, "swipe_up", None, None);
         live.finish("A", 1); // stale run: keep run 2
         assert_eq!(live.all()[0].run_id, 2);
         live.finish("A", 2);

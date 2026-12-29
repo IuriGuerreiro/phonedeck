@@ -10,13 +10,17 @@ export type AccountStats = { username: string; followers: number; following: num
 /** What stopped the automation. A best guess; the user can correct it. */
 export type BlockKind = "captcha" | "logged_out" | "account_warning" | "popup" | "unknown";
 
-export type PlatformId = "tiktok" | "instagram";
+export type PlatformId = "tiktok" | "instagram" | "facebook";
 
 export type Platform = {
   id: PlatformId;
   /** Shown to people, e.g. "TikTok". */
   label: string;
   package: string;
+  /** The app turns with the phone and looks different sideways, so jobs hold the screen upright. */
+  upright?: boolean;
+  /** Where a post's video sits on the phone, when it isn't the usual folder (see posting.ts). */
+  remoteVideo?(postId: number): string;
   /**
    * Go to a swipeable video feed: the main feed, or videos found by searching
    * `keyword` when given. Throws if the app is not in a usable state.
@@ -36,13 +40,13 @@ export type Platform = {
   switchAccount(s: Browser, username: string): Promise<void>;
   /** Visibilities a post can have. Instagram has no "only you" post. */
   visibilities: PostVisibility[];
-  /** Copy the video to the phone and fill in the post up to the final button. Doesn't publish. */
-  preparePost(s: Browser, serial: string, content: PostContent): Promise<{ ready: true }>;
+  /** Copy the video to the phone and fill in the post up to the final button. Doesn't publish. `username` is already active. */
+  preparePost(s: Browser, serial: string, content: PostContent, username: string): Promise<{ ready: true }>;
   /**
    * Press the final button once (calling `onPress` just before), then wait until the post
    * shows on `username`'s profile. Needs a preceding preparePost on this phone.
    */
-  publishPost(s: Browser, username: string, content: PostContent, onPress: () => void, note: (text: string) => void): Promise<{ posted: true }>;
+  publishPost(s: Browser, username: string, content: PostContent, onPress: () => void, note: (text: string) => void, serial: string): Promise<{ posted: true }>;
 };
 
 /**

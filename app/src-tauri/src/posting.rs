@@ -1,4 +1,4 @@
-use std::{fs::{self, OpenOptions}, io::{Read, Write}, path::PathBuf, sync::Mutex};
+use std::{fs::{self, OpenOptions}, io::{Read, Seek, Write}, path::{Path, PathBuf}, sync::Mutex};
 use rusqlite::params;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -34,6 +34,8 @@ pub struct Post {
 impl Db {
     fn post_status(&self, id: i64, status: &str, error: Option<&str>) -> Result<(), String> {
         self.conn().execute("UPDATE posts SET status = ?2, error = ?3 WHERE id = ?1", params![id, status, error]).map_err(|e| e.to_string())?;
+        // It is out, or may be: a plan for the same post has nothing left to do.
+        if ["submitted", "uncertain"].contains(&status) { self.close_scheduled_post(id)?; }
         Ok(())
     }
     fn claim_post(&self, id: i64, before: &[&str], after: &str) -> Result<(), String> {
@@ -65,9 +67,17 @@ pub fn create_post(db: State<'_, Db>, account_id: i64, name: String, caption: St
     create_draft(&db, account_id, name, caption, visibility, bytes)
 }
 
+fn is_mp4_name(name: &str) -> bool { name.to_lowercase().ends_with(".mp4") && name.len() <= 255 }
+
+/// Only the first bytes: videos can be large.
+fn has_mp4_header(file: &mut fs::File) -> bool {
+    let mut head = [0u8; 8];
+    file.read_exact(&mut head).is_ok() && &head[4..] == b"ftyp"
+}
+
 fn create_draft(db: &Db, account_id: i64, name: String, caption: String, visibility: String, bytes: i64) -> Result<i64, String> {
     if bytes <= 0 || bytes > MAX_BYTES { return Err("Choose an MP4 video up to 500 MB".into()); }
-    if !name.to_lowercase().ends_with(".mp4") || name.len() > 255 { return Err("Choose an MP4 video".into()); }
+    if !is_mp4_name(&name) { return Err("Choose an MP4 video".into()); }
     if caption.trim().is_empty() || caption.chars().count() > 2200 { return Err("Enter a caption up to 2200 characters".into()); }
     if visibility != "private" && visibility != "public" { return Err("Choose Only you or Everyone".into()); }
     let conn = db.conn();
@@ -106,12 +116,9 @@ fn finish_upload(db: &Db, media: &Media, id: i64) -> Result<(), String> {
     let _lock = media.writes.lock().map_err(|e| e.to_string())?;
     let post = db.post(id)?;
     if post.status != "uploading" { return Err("This video upload is closed".into()); }
-    // Only the first bytes: videos can be large.
     let mut file = fs::File::open(media.path(id)).map_err(|e| e.to_string())?;
     let length = file.metadata().map_err(|e| e.to_string())?.len();
-    let mut head = [0u8; 8];
-    let is_mp4 = file.read_exact(&mut head).is_ok() && &head[4..] == b"ftyp";
-    if length as i64 != post.bytes || !is_mp4 { return Err("The upload is incomplete or is not an MP4 video".into()); }
+    if length as i64 != post.bytes || !has_mp4_header(&mut file) { return Err("The upload is incomplete or is not an MP4 video".into()); }
     db.post_status(id, "draft", None)
 }
 
@@ -138,6 +145,34 @@ fn reuse_video(db: &Db, media: &Media, source: i64, id: i64) -> Result<bool, Str
     }
     db.post_status(id, "draft", None)?;
     Ok(true)
+}
+
+/// Saves a video already on this PC as a draft. Same checks as an upload from the UI.
+pub(crate) fn import_draft(db: &Db, media: &Media, account_id: i64, path: &Path, caption: String, visibility: String) -> Result<i64, String> {
+    if !path.is_absolute() { return Err("Give the video's full path".into()); }
+    let name = path.file_name().and_then(|n| n.to_str()).ok_or("The video's file name isn't readable")?.to_string();
+    // Before touching the disk, so this can't be used to look for other files.
+    if !is_mp4_name(&name) { return Err("Choose an MP4 video".into()); }
+    let open_error = |e: std::io::Error| format!("Could not open the video: {e}");
+    // Checked before opening: opening a pipe would wait forever.
+    if !fs::metadata(path).map_err(open_error)?.is_file() { return Err("The video path isn't a file".into()); }
+    let mut source = fs::File::open(path).map_err(open_error)?;
+    let bytes = source.metadata().map_err(open_error)?.len();
+    if !has_mp4_header(&mut source) { return Err("This file is not an MP4 video".into()); }
+    source.rewind().map_err(open_error)?;
+    let id = create_draft(db, account_id, name, caption, visibility, i64::try_from(bytes).unwrap_or(i64::MAX))?;
+    let saved = copy_video(source, &media.path(id), bytes).and_then(|()| finish_upload(db, media, id));
+    if let Err(e) = saved {
+        let _ = fs::remove_file(media.path(id));
+        db.conn().execute("DELETE FROM posts WHERE id = ?1 AND status = 'uploading'", [id]).map_err(|e| e.to_string())?;
+        return Err(e);
+    }
+    Ok(id)
+}
+
+fn copy_video(source: fs::File, to: &Path, bytes: u64) -> Result<(), String> {
+    let mut target = fs::File::create(to).map_err(|e| e.to_string())?;
+    std::io::copy(&mut source.take(bytes), &mut target).map(|_| ()).map_err(|e| format!("Could not copy the video: {e}"))
 }
 
 #[tauri::command(async)]
@@ -237,6 +272,53 @@ mod tests {
         fs::remove_file(media.path(id)).unwrap();
         assert_eq!(fs::read(media.path(second)).unwrap(), b"\0\0\0\x0cftypisom");
         fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn a_post_keeps_the_platform_of_its_account() {
+        let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+        account(&db);
+        db.upsert_account("phone", "facebook", "Ana Silva", AccountEvent::Seen).unwrap();
+        let facebook = db.accounts(None).unwrap().into_iter().find(|a| a.platform == "facebook").unwrap().id;
+        let id = draft(&db, facebook);
+        assert_eq!(db.post(id).unwrap().platform, "facebook");
+    }
+    #[test]
+    fn imports_a_local_video_and_leaves_nothing_behind_when_it_is_not_one() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let aid = account(&db);
+        let dir = std::env::temp_dir().join(format!("tapfleet-import-{}", std::process::id()));
+        let media = Media::new(dir.join("media")).unwrap();
+        let import = |name: &str, bytes: &[u8]| {
+            let path = dir.join(name);
+            fs::write(&path, bytes).unwrap();
+            import_draft(&db, &media, aid, &path, "Caption".into(), "private".into())
+        };
+        let id = import("clip.mp4", b"\0\0\0\x0cftypisom").unwrap();
+        assert_eq!(db.post(id).unwrap().status, "draft");
+        assert_eq!(fs::read(media.path(id)).unwrap(), b"\0\0\0\x0cftypisom");
+        assert!(import("secret.mp4", b"not a video at all").is_err());
+        assert!(import("notes.txt", b"\0\0\0\x0cftypisom").is_err());
+        // Says the same whether or not the file exists.
+        let probe = |name: &str| import_draft(&db, &media, aid, &dir.join(name), "Caption".into(), "private".into()).unwrap_err();
+        assert_eq!(probe("notes.txt"), probe("nothing.txt"));
+        assert!(import_draft(&db, &media, aid, Path::new("clip.mp4"), "Caption".into(), "private".into()).is_err());
+        assert!(import_draft(&db, &media, aid, &dir, "Caption".into(), "private".into()).is_err());
+        assert_eq!(db.posts().unwrap().len(), 1);
+        assert_eq!(fs::read_dir(dir.join("media")).unwrap().count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn posting_by_hand_closes_the_plan_only_once_it_may_be_out() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let id = draft(&db, account(&db));
+        db.post_status(id, "draft", None).unwrap();
+        db.schedule_post(id, 2000, 1000, true).unwrap();
+        let plan = || db.scheduled_posts().unwrap()[0].status.clone();
+        db.post_status(id, "failed", Some("Not posted: x")).unwrap();
+        assert_eq!(plan(), "scheduled");
+        db.post_status(id, "submitted", None).unwrap();
+        assert_eq!(plan(), "cancelled");
+        assert!(db.approve_scheduled_post(id, 2000, 1000).is_err());
     }
     #[test]
     fn restart_preserves_uncertainty_instead_of_retrying_a_publish() {

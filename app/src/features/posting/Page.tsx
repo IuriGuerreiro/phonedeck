@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { accountName, platformLabel } from "@/data/platforms";
+import { ScheduledPosts } from "./ScheduledPosts";
 
 const LABELS: Record<PostStatus, string> = {
   uploading: "Uploading video",
@@ -70,6 +71,9 @@ export default function PostingPage() {
   }
   useEffect(() => {
     load().catch((e: unknown) => setError(String(e)));
+    // Assistants and scheduled posts change this list without a click here.
+    const timer = setInterval(() => void load().catch(() => {}), 5000);
+    return () => clearInterval(timer);
   }, [revision]);
   const valid =
     file &&
@@ -313,6 +317,7 @@ export default function PostingPage() {
           </CardContent>
         </Card>
         <section className="min-w-0 space-y-3">
+          <ScheduledPosts />
           <div className="flex items-center justify-between">
             <h2 className="font-semibold">Your posts ({posts.length})</h2>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => load().catch((e) => setError(String(e)))}>

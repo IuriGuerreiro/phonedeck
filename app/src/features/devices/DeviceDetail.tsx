@@ -7,6 +7,7 @@ import { toast } from "sonner";
 
 import { api, type JobRun } from "@/api";
 import { Badge } from "@/components/ui/badge";
+import { accountName } from "@/data/platforms";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -188,7 +189,7 @@ export function DeviceDetail({ serial }: { serial: string }) {
                 {accounts.map((a) => (
                   <li key={a.id} className="flex items-center justify-between gap-3 py-2 text-sm">
                     <a href={`#accounts/${a.id}`} className="font-medium underline-offset-4 hover:underline">
-                      @{a.username}
+                      {accountName(a)}
                     </a>
                     <span className="flex items-center gap-3 text-xs text-muted-foreground">
                       {a.lastWarmupAt ? `Warmed ${timeAgo(a.lastWarmupAt)}` : "Never warmed"}

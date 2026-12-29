@@ -21,7 +21,7 @@ import { accountsApi, type Account } from "@/data/accounts";
 import { deviceLabel, isReady } from "@/data/devices";
 import { useFleet } from "@/data/Fleet";
 import { useGroups } from "@/data/groups";
-import { PLATFORMS, platformLabel } from "@/data/platforms";
+import { PLATFORMS, accountName, platformLabel } from "@/data/platforms";
 import { useHash, usePreference } from "@/lib/preferences";
 import { timeAgo } from "@/lib/time";
 import { useSettings } from "@/settings/SettingsContext";
@@ -85,7 +85,7 @@ function AccountList({ hash }: { hash: string }) {
         (!phone || phone === a.serial) &&
         (!platform || platform === a.platform) &&
         (!group || groups.some((g) => String(g.id) === group && g.accountIds.includes(a.id))) &&
-        ("@" + a.username + " " + phoneName(a.serial) + " " + platformLabel(a.platform))
+        (accountName(a) + " " + phoneName(a.serial) + " " + platformLabel(a.platform))
           .toLowerCase()
           .includes(query.trim().toLowerCase()),
     )
@@ -109,7 +109,7 @@ function AccountList({ hash }: { hash: string }) {
   const chosen = ready.filter((r) => selection.includes(r.a.id));
   const count = [phone, platform, group].filter(Boolean).length;
   const warmTask = (a: Account): Task => ({
-    label: "Warm up @" + a.username + " · " + phoneName(a.serial),
+    label: "Warm up " + accountName(a) + " · " + phoneName(a.serial),
     serial: a.serial,
     run: async () => {
       if (await accountsApi.warmUp(a, opts)) return null;
@@ -128,7 +128,7 @@ function AccountList({ hash }: { hash: string }) {
         run: async () => {
           const names = await accountsApi.sync(d.serial, p.id);
           return names.length
-            ? "Found " + names.map((n) => "@" + n).join(", ")
+            ? "Found " + names.map((n) => accountName({ platform: p.id, username: n })).join(", ")
             : "No accounts found. Check that you’re signed in on this phone.";
         },
       })),
@@ -147,7 +147,7 @@ function AccountList({ hash }: { hash: string }) {
       await accountsApi.remove(a.id);
       await refresh();
       setModal(null);
-      toast.success("@" + a.username + " removed from TapFleet");
+      toast.success(accountName(a) + " removed from TapFleet");
     } catch (e) {
       toast.error(String(e));
     } finally {
@@ -283,7 +283,7 @@ function AccountList({ hash }: { hash: string }) {
               {accounts.length ? (
                 "No accounts match your filters."
               ) : devices.some(isReady) ? (
-                "Log in to TikTok or Instagram on a phone, then choose Sync."
+                "Log in to TikTok, Instagram or Facebook on a phone, then choose Sync."
               ) : (
                 <a className="text-primary" href="#setup/phones">
                   Connect your first phone →
@@ -299,7 +299,7 @@ function AccountList({ hash }: { hash: string }) {
                   ? hold.accountId === a.id
                     ? "Phone on hold"
                     : hold.username
-                      ? "Check @" + hold.username
+                      ? "Check " + accountName({ platform: hold.platform, username: hold.username })
                       : "Review alert"
                   : state === "busy"
                     ? jobs[a.serial]?.progress
@@ -320,13 +320,15 @@ function AccountList({ hash }: { hash: string }) {
                             "grid size-9 shrink-0 place-items-center rounded-full text-xs font-semibold " +
                             (a.platform === "instagram"
                               ? "bg-fuchsia-500/10 text-fuchsia-700 dark:text-fuchsia-300"
-                              : "bg-secondary text-secondary-foreground")
+                              : a.platform === "facebook"
+                                ? "bg-blue-500/10 text-blue-700 dark:text-blue-300"
+                                : "bg-secondary text-secondary-foreground")
                           }
                         >
                           {a.username.slice(0, 2).toUpperCase()}
                         </span>
                         <div className="min-w-0">
-                          <div className="truncate font-semibold">@{a.username}</div>
+                          <div className="truncate font-semibold">{accountName(a)}</div>
                           <div className="truncate text-xs text-muted-foreground">
                             {platformLabel(a.platform)} · {phoneName(a.serial)}
                           </div>
@@ -380,7 +382,7 @@ function AccountList({ hash }: { hash: string }) {
                         <Button
                           size="icon-sm"
                           variant="ghost"
-                          aria-label={"More actions for @" + a.username}
+                          aria-label={"More actions for " + accountName(a)}
                           aria-expanded={expandedRow}
                           onClick={() => setExpanded(expandedRow ? null : a.id)}
                         >
@@ -405,7 +407,7 @@ function AccountList({ hash }: { hash: string }) {
                           onClick={() =>
                             start([
                               {
-                                label: "Switch to @" + a.username,
+                                label: "Switch to " + accountName(a),
                                 serial: a.serial,
                                 run: async () => {
                                   await accountsApi.switchTo(a);
@@ -467,7 +469,7 @@ function AccountList({ hash }: { hash: string }) {
                   }
                 />
                 <span className="flex-1">
-                  @{a.username} · {platformLabel(a.platform)} · {phoneName(a.serial)}
+                  {accountName(a)} · {platformLabel(a.platform)} · {phoneName(a.serial)}
                 </span>
                 <span className={states[state].color}>{state === "ready" ? "Ready" : "Skip · " + reason}</span>
               </label>
@@ -497,7 +499,7 @@ function AccountList({ hash }: { hash: string }) {
         </Dialog>
       )}
       {modal && typeof modal === "object" && (
-        <Dialog title={"Remove @" + modal.username + "?"} close={() => setModal(null)}>
+        <Dialog title={"Remove " + accountName(modal) + "?"} close={() => setModal(null)}>
           <p>This removes the account from TapFleet. It stays signed in on the phone.</p>
           <Button
             variant="destructive"

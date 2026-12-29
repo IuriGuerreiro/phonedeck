@@ -48,6 +48,12 @@ const CLUES: [BlockKind, RegExp[]][] = [
     /^too many (attempts|requests)\b.{0,80}$/, /^community guidelines violation.?$/,
     /^a (tua|sua) conta foi (permanentemente |temporariamente )?(banida|suspensa|restringida|restrita)\b.{0,80}$/,
     /^tu cuenta (ha sido|fue) (permanentemente |temporalmente )?(suspendida|bloqueada|restringida)\b.{0,80}$/,
+    // Facebook checkpoints.
+    /^(we )?(suspended|locked|disabled) your account\b.{0,80}$/, /^your account (is|has been|was) (temporarily )?(locked|disabled)\b.{0,80}$/,
+    /^you('re| are) temporarily blocked\b.{0,80}$/, /^you can't use this feature (right now|at the moment).?$/, /^confirm (it's you|your identity)$/,
+    /^a (tua|sua) conta (está|foi) (temporariamente )?(bloqueada|desativada|suspensa)\b.{0,80}$/, /^(suspendemos|bloqueámos|bloqueamos|desativámos|desativamos) a (tua|sua) conta\b.{0,80}$/,
+    /^(estás|está|foste|foi) temporariamente bloquead[oa]\b.{0,80}$/, /^(confirma|confirme) (que és tu|que é você|a (tua|sua) identidade)$/,
+    /^(suspendimos|bloqueamos|inhabilitamos) tu cuenta\b.{0,80}$/, /^tu cuenta (está|fue) (temporalmente )?(bloqueada|inhabilitada)\b.{0,80}$/, /^confirma (que eres tú|tu identidad)$/,
     /^(demasiadas tentativas|muitas tentativas|demasiados intentos)\b.{0,80}$/,
     // Instagram action blocks and suspensions.
     /^try again later$/, /^(tenta|tente) novamente mais tarde$/, /^int[eé]ntalo de nuevo m[aá]s tarde$/, /^action blocked$/,
@@ -58,6 +64,8 @@ const CLUES: [BlockKind, RegExp[]][] = [
   ["logged_out", [
     /^(log ?in|sign up) (to|for) (tiktok|instagram)$/, /^(your )?session (has )?expired\b.{0,60}$/,
     /^(iniciar sessão no|inicia sessão no|entrar no|entre no) tiktok$/, /^(regista-te no|cadastre-se no) tiktok$/,
+    // On every Facebook login screen.
+    /^(create new account|criar nova conta|crear cuenta nueva)$/, /^(log in|iniciar sessão|entrar|iniciar sesión) (to|with|no|com o|con) facebook$/,
     /^(inicia sesión en|iniciar sesión en|regístrate en) tiktok$/,
     // Instagram's login screen.
     /^forgot (your )?password\?$/, /^(esqueceste-te da|esqueceu a|esqueceu sua) (palavra-passe|senha)\?$/, /^¿olvidaste tu contraseña\?$/, /^(a )?(tua |sua )?sessão (expirou|terminou)\b.{0,60}$/,
@@ -76,7 +84,7 @@ export function findBlock(xml: string, pkg: string): Finding | null {
     if (CAPTCHA_ID.test(n.id) || CAPTCHA_ID.test(n.cls)) return { kind: "captcha", clues: [`element ${n.id || n.cls}`], weak: false };
   }
   // Typed text (search, captions being written) is ours, not the app's.
-  const labels = nodes.filter((n) => !/EditText/.test(n.cls)).flatMap((n) => [n.text, n.desc]).map((t) => t.replace(/\s+/g, " ").replace(/’/g, "'").trim()).filter(Boolean);
+  const labels = nodes.filter((n) => !/EditText|AutoCompleteTextView/.test(n.cls)).flatMap((n) => [n.text, n.desc]).map((t) => t.replace(/\s+/g, " ").replace(/’/g, "'").trim()).filter(Boolean);
   for (const [kind, rules] of CLUES) {
     const hits = labels.filter((l) => rules.some((r) => r.test(l.toLowerCase())));
     if (hits.length) return { kind, clues: [...new Set(hits)].slice(0, 5), weak: false };

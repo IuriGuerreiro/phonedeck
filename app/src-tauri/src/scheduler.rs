@@ -123,7 +123,7 @@ pub struct ScheduleRun {
     pub status: String,
     pub started_at: String,
     pub finished_at: Option<String>,
-    /// One entry per account: `{account, serial, result: ok|skipped|error, note}`.
+    /// One entry per account: `{account, platform, serial, result: ok|skipped|error, note}`.
     pub results: Value,
 }
 
@@ -361,7 +361,8 @@ fn due_now(db: &Db) -> Result<Vec<(Schedule, String)>, String> {
 struct Runs {
     /// Run ids the user asked to stop.
     cancelled: HashSet<i64>,
-    /// Phones running a scheduled warm-up right now, as (run id, serial).
+    /// Phones running a scheduled warm-up or post right now, as (run id, serial).
+    /// Posts use negative ids (see `post_schedule.rs`).
     active: HashSet<(i64, String)>,
 }
 
@@ -369,7 +370,7 @@ struct Runs {
 pub struct Scheduler(Mutex<Runs>);
 
 #[derive(Debug, PartialEq)]
-enum Begin {
+pub(crate) enum Begin {
     Go,
     Stopped,
     Busy,
@@ -385,7 +386,7 @@ impl Scheduler {
     }
 
     /// Marks the phone as used by this run, unless the run was stopped or another run has it.
-    fn begin(&self, run: i64, serial: &str) -> Begin {
+    pub(crate) fn begin(&self, run: i64, serial: &str) -> Begin {
         let mut r = self.runs();
         if r.cancelled.contains(&run) {
             Begin::Stopped
@@ -397,7 +398,7 @@ impl Scheduler {
         }
     }
 
-    fn end(&self, run: i64, serial: &str) {
+    pub(crate) fn end(&self, run: i64, serial: &str) {
         self.runs().active.remove(&(run, serial.to_string()));
     }
 
@@ -476,8 +477,8 @@ async fn stop_phones(app: &AppHandle, run: i64) {
     }
 }
 
-fn result(account: &str, serial: &str, kind: &str, note: impl Into<String>) -> Value {
-    json!({ "account": account, "serial": serial, "result": kind, "note": note.into() })
+fn result(account: Option<&crate::db::Account>, serial: &str, kind: &str, note: impl Into<String>) -> Value {
+    json!({ "account": account.map_or("", |a| &a.username), "platform": account.map(|a| &a.platform), "serial": serial, "result": kind, "note": note.into() })
 }
 
 async fn run_schedule(app: AppHandle, schedule: Schedule, run: i64) {
@@ -501,18 +502,18 @@ async fn plan_and_run(app: &AppHandle, schedule: &Schedule, run: i64) -> Vec<Val
         (Ok(a), Ok(g), Ok(o)) => (a, g, o),
         (a, g, o) => {
             let e = a.err().map(|e| e.to_string()).or(g.err()).or(o.err()).unwrap_or_default();
-            return vec![result("", "", "error", e)];
+            return vec![result(None, "", "error", e)];
         }
     };
     let targets: Vec<_> = match schedule.group_id {
         None => accounts,
         Some(gid) => match groups.iter().find(|g| g.id == gid) {
             Some(g) => accounts.into_iter().filter(|a| g.account_ids.contains(&a.id)).collect(),
-            None => return vec![result("", "", "skipped", "Its group was deleted")],
+            None => return vec![result(None, "", "skipped", "Its group was deleted")],
         },
     };
     if targets.is_empty() {
-        return vec![result("", "", "skipped", "No accounts to warm up")];
+        return vec![result(None, "", "skipped", "No accounts to warm up")];
     }
 
     let connected: HashSet<String> = tauri::async_runtime::spawn_blocking(crate::adb::list)
@@ -532,9 +533,9 @@ async fn plan_and_run(app: &AppHandle, schedule: &Schedule, run: i64) -> Vec<Val
             continue;
         }
         if a.status != "ok" {
-            out.push(result(&a.username, &a.serial, "skipped", "Needs attention"));
+            out.push(result(Some(&a), &a.serial, "skipped", "Needs attention"));
         } else if !connected.contains(&a.serial) {
-            out.push(result(&a.username, &a.serial, "skipped", "Phone not connected"));
+            out.push(result(Some(&a), &a.serial, "skipped", "Phone not connected"));
         } else if let Some(p) = per_phone.iter_mut().find(|(s, _)| *s == a.serial) {
             p.1.push(a);
         } else {
@@ -554,17 +555,17 @@ async fn plan_and_run(app: &AppHandle, schedule: &Schedule, run: i64) -> Vec<Val
                 for a in accounts {
                     if app.state::<crate::live::Live>().all().iter().any(|j| j.serial == serial) {
                         let note = if app.state::<Scheduler>().is_cancelled(run) { "Stopped" } else { "Phone busy with another job" };
-                        res.push(result(&a.username, &serial, "skipped", note));
+                        res.push(result(Some(&a), &serial, "skipped", note));
                         continue;
                     }
                     match app.state::<Scheduler>().begin(run, &serial) {
                         Begin::Go => {}
                         Begin::Stopped => {
-                            res.push(result(&a.username, &serial, "skipped", "Stopped"));
+                            res.push(result(Some(&a), &serial, "skipped", "Stopped"));
                             continue;
                         }
                         Begin::Busy => {
-                            res.push(result(&a.username, &serial, "skipped", "Phone busy with another job"));
+                            res.push(result(Some(&a), &serial, "skipped", "Phone busy with another job"));
                             continue;
                         }
                     }
@@ -583,13 +584,13 @@ async fn plan_and_run(app: &AppHandle, schedule: &Schedule, run: i64) -> Vec<Val
                                 r["likes"].as_u64().unwrap_or(0),
                                 r["follows"].as_u64().unwrap_or(0)
                             );
-                            result(&a.username, &serial, "ok", note)
+                            result(Some(&a), &serial, "ok", note)
                         }
                         // Safety refusals (quiet hours, daily limit) are skips, not failures.
                         Err(e) if e.contains("Quiet hours") || e.contains("today's warm-up limit") || e.starts_with(crate::alerts::HOLD) => {
-                            result(&a.username, &serial, "skipped", e)
+                            result(Some(&a), &serial, "skipped", e)
                         }
-                        Err(e) => result(&a.username, &serial, "error", e),
+                        Err(e) => result(Some(&a), &serial, "error", e),
                     });
                 }
                 res

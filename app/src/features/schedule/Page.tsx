@@ -5,6 +5,7 @@ import { CalendarClock, ChevronDown, ChevronRight, Pencil, Play, Plus, Square, T
 import { toast } from "sonner";
 
 import { api, type Schedule, type ScheduleRun, type UpcomingRun } from "@/api";
+import { accountName } from "@/data/platforms";
 import { Switch } from "@/components/shared/Switch";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -407,7 +408,7 @@ function History({ runs, onChange }: { runs: ScheduleRun[]; onChange: () => void
                           >
                             {x.result}
                           </span>
-                          <span className="shrink-0 font-medium">{x.account ? `@${x.account}` : "—"}</span>
+                          <span className="shrink-0 font-medium">{x.account ? accountName({ platform: x.platform, username: x.account }) : "—"}</span>
                           <span className="text-muted-foreground">{x.note}</span>
                         </li>
                       ))}

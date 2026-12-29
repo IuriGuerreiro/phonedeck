@@ -7,9 +7,9 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { accountsApi } from "@/data/accounts";
-import { platformLabel } from "@/data/platforms";
+import { accountName, platformLabel } from "@/data/platforms";
 import { deviceLabel, isReady } from "@/data/devices";
-import { api, type Usage } from "@/api";
+import { api, type PlatformId, type Usage } from "@/api";
 import { useSafety } from "@/settings/safety/store";
 import { useGroups } from "@/data/groups";
 import { useSettings } from "@/settings/SettingsContext";
@@ -62,7 +62,7 @@ export function AccountDetail({ id }: { id: number }) {
           {account.username[0]?.toUpperCase()}
         </div>
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-lg font-semibold">@{account.username}</h1>
+          <h1 className="truncate text-lg font-semibold">{accountName(account)}</h1>
           <p className="flex items-center gap-1 text-sm text-muted-foreground">
             <Smartphone className="size-3.5" />
             {device ? (
@@ -169,6 +169,7 @@ export function AccountDetail({ id }: { id: number }) {
             </p>
             <TodayUsage
               serial={account.serial}
+              platform={account.platform}
               username={account.username}
               refresh={String(reserved(account.serial))}
             />
@@ -178,7 +179,7 @@ export function AccountDetail({ id }: { id: number }) {
                 onClick={() =>
                   run([
                     {
-                      label: "Warm up @" + account.username,
+                      label: "Warm up " + accountName(account),
                       serial: account.serial,
                       run: async () => {
                         if (await accountsApi.warmUp(account, warmup)) return null;
@@ -196,7 +197,7 @@ export function AccountDetail({ id }: { id: number }) {
                 onClick={() =>
                   run([
                     {
-                      label: "Switch to @" + account.username,
+                      label: "Switch to " + accountName(account),
                       serial: account.serial,
                       run: async () => {
                         await accountsApi.switchTo(account);
@@ -220,14 +221,14 @@ export function AccountDetail({ id }: { id: number }) {
 }
 
 /** "Today: 12/45 min · 8/60 likes · 1/10 follows", against Settings → Safety. */
-function TodayUsage({ serial, username, refresh }: { serial: string; username: string; refresh: string }) {
+function TodayUsage({ serial, platform, username, refresh }: { serial: string; platform: PlatformId; username: string; refresh: string }) {
   const limits = useSafety();
   const { openSettings } = useSettings();
   const [used, setUsed] = useState<Usage | null>(null);
 
   useEffect(() => {
-    api.usageToday(serial, username).then(setUsed, () => setUsed(null));
-  }, [serial, username, refresh]);
+    api.usageToday(serial, platform, username).then(setUsed, () => setUsed(null));
+  }, [serial, platform, username, refresh]);
 
   if (!used) return null;
   const part = (n: number, max: number, unit: string) => (

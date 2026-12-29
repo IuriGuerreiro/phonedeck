@@ -22,6 +22,12 @@ test("two accounts on one phone keep distinct drafts and supported audiences", (
     ["public", "public"],
   );
 });
+test("a Facebook profile keeps its full name and can be private", () => {
+  const [target] = destinationsFor([profile(4, "facebook", "Ana Silva")], () => "Desk", "private");
+  assert.equal(target.label, "Ana Silva · Facebook · Desk");
+  assert.equal(target.visibility, "private");
+  assert.equal(target.adjustable, true);
+});
 test("a profile only appears once its phone adapter is registered", () => {
   const profiles = [profile(3, "example", "Alex Silva")];
   assert.deepEqual(

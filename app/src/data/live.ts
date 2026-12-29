@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 
 import { api, type DeviceStats, type LiveJob } from "@/api";
+import { accountName } from "./platforms";
 
 export type { DeviceStats, LiveJob };
 
@@ -80,7 +81,7 @@ const ACTION_TEXT: Record<string, string> = {
 export function liveJobText(job: LiveJob | undefined) {
   if (!job) return "Idle";
   const what = ACTION_TEXT[job.action] ?? job.action;
-  return job.username ? `${what} @${job.username}` : what;
+  return job.username ? `${what} ${accountName({ platform: job.platform, username: job.username })}` : what;
 }
 
 /** "Running 3m 12s". */

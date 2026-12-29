@@ -6,7 +6,7 @@ import { liveJobText } from "@/data/live";
 import { features } from "@/features";
 import { useSettings } from "@/settings/SettingsContext";
 import { settingsSections } from "@/settings/sections";
-import { platformLabel } from "@/data/platforms";
+import { accountName, platformLabel } from "@/data/platforms";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Dialog } from "./shared/Dialog";
@@ -29,7 +29,7 @@ export function SearchDialog({ close }: { close: () => void }) {
       go: () => (location.hash = "devices/" + encodeURIComponent(d.serial)),
     })),
     ...accounts.map((a) => ({
-      label: "@" + a.username,
+      label: accountName(a),
       hint: platformLabel(a.platform) + " · " + phoneName(a.serial),
       go: () => (location.hash = "accounts/" + a.id),
     })),

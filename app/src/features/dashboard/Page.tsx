@@ -11,7 +11,7 @@ import { useAlerts } from "@/data/alerts";
 import { api, type Group, type Schedule, type UpcomingRun } from "@/api";
 import { useFleet } from "@/data/Fleet";
 import { GettingStarted } from "../setup/GettingStarted";
-import { platformLabel } from "@/data/platforms";
+import { accountName, platformLabel } from "@/data/platforms";
 import { deviceLabel, isReady, deviceState } from "@/data/devices";
 import { useSettings } from "@/settings/SettingsContext";
 import { inQuietHours, useSafety } from "@/settings/safety/store";
@@ -242,7 +242,7 @@ export default function DashboardPage() {
                   className="flex items-center justify-between gap-2 rounded-md p-1 text-sm hover:bg-muted"
                 >
                   <span className="truncate">
-                    @{a.username} <span className="text-xs text-muted-foreground">{platformLabel(a.platform)}</span>
+                    {accountName(a)} <span className="text-xs text-muted-foreground">{platformLabel(a.platform)}</span>
                   </span>
                   <HealthBadge health={h} />
                 </a>

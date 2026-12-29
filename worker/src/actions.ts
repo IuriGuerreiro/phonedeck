@@ -1,6 +1,6 @@
 import { prepareWallapop, finishWallapopPreparation, publishWallapop, deleteWallapop, type ListingContent } from "./marketplaces/wallapop.ts";
 // Phone actions. Each takes the job payload and returns a small result.
-import { oldRemoteVideo, remoteVideo } from "./platforms/posting.ts";
+import { oldRemoteVideo, remoteVideo, upright } from "./platforms/posting.ts";
 import { mkdir, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -103,7 +103,7 @@ export function runJob(job: Job): Promise<unknown> {
         const p = postingPlatform(job);
         await switchTo(s, job.serial, p, job.username);
         progress(job.serial, `Preparing video on ${p.label}…`);
-        const result = await p.preparePost(s, job.serial, job);
+        const result = await p.preparePost(s, job.serial, job, job.username);
         preparedPosts.set(job.serial, job);
         return result;
       }));
@@ -113,16 +113,16 @@ export function runJob(job: Job): Promise<unknown> {
         preparedPosts.delete(job.serial);
         if (!prepared || prepared.postId !== job.postId) throw new Error("This draft is no longer prepared on the phone. Prepare it again.");
         progress(job.serial, "Publishing video…");
-        return platform(job.platform).publishPost(s, job.username, prepared, onPress, (n) => progress(job.serial, n));
+        return platform(job.platform).publishPost(s, job.username, prepared, onPress, (n) => progress(job.serial, n), job.serial);
       });
     case "post_video":
       return posting(job, async (s, onPress) => {
         const p = postingPlatform(job);
         await switchTo(s, job.serial, p, job.username);
         progress(job.serial, `Preparing video on ${p.label}…`);
-        await p.preparePost(s, job.serial, job);
+        await p.preparePost(s, job.serial, job, job.username);
         progress(job.serial, "Publishing video…");
-        return p.publishPost(s, job.username, job, onPress, (n) => progress(job.serial, n));
+        return p.publishPost(s, job.username, job, onPress, (n) => progress(job.serial, n), job.serial);
       });
     case "open_app":
       return withJobDevice(job, async (s) => {
@@ -146,7 +146,7 @@ export function runJob(job: Job): Promise<unknown> {
       return withJobDevice(job, (s) => guard(s, job, async () => {
         const p = platform(job.platform);
         await switchTo(s, job.serial, p, job.username);
-        progress(job.serial, `Reading videos for @${job.username}…`);
+        progress(job.serial, `Reading videos for ${shownName(p, job.username)}…`);
         return { videos: await p.readVideos(s, job.username, () => shouldStop(job.serial)) };
       }));
     case "account_analytics":
@@ -190,7 +190,8 @@ async function posting<T>(job: Extract<Job, { action: "publish_post" | "post_vid
   try {
     const result = await withJobDevice(job, (s) => guard(s, job, () => fn(s, () => void (pressed = true))));
     // The copy on the phone is no longer needed.
-    await run("adb", ["-s", job.serial, "shell", "rm", "-f", remoteVideo(job.postId), oldRemoteVideo(job.postId)], { timeout: 10_000 }).catch(() => {});
+    const copies = [platform(job.platform).remoteVideo?.(job.postId) ?? remoteVideo(job.postId), oldRemoteVideo(job.postId)];
+    await run("adb", ["-s", job.serial, "shell", "rm", "-f", ...copies], { timeout: 10_000 }).catch(() => {});
     return result;
   } catch (err) {
     if (!pressed && err instanceof Error) err.message = `Not posted: ${err.message}`;
@@ -213,12 +214,14 @@ function withJobDevice<T>(job: Job, fn: (s: Browser) => Promise<T>): Promise<T> 
     if (job.action !== "finish_listing") pendingListings.delete(job.serial);
     if (job.action !== "publish_listing") preparedListings.delete(job.serial);
     if (job.action !== "publish_post") preparedPosts.delete(job.serial);
-    return fn(s);
+    return "platform" in job && platform(job.platform).upright ? upright(job.serial, () => fn(s)) : fn(s);
   });
 }
 
+const shownName = (p: Platform, username: string) => (p.id === "facebook" ? username : `@${username}`);
+
 async function switchTo(s: Browser, serial: string, p: Platform, username: string) {
-  progress(serial, `Switching to @${username}…`);
+  progress(serial, `Switching to ${shownName(p, username)}…`);
   await p.switchAccount(s, username);
 }
 

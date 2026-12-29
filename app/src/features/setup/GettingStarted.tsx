@@ -23,7 +23,7 @@ export function GettingStarted() {
       label: "Find accounts",
       done: accounts.length > 0,
       href: "#accounts/sync",
-      hint: "Sign in to TikTok or Instagram on your phone, then sync your accounts.",
+      hint: "Sign in to TikTok, Instagram or Facebook on your phone, then sync your accounts.",
     },
     {
       label: "First warm-up",
