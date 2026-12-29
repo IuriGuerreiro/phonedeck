@@ -1,9 +1,10 @@
 import type { ComponentType } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Flame, Globe, Palette, ShieldCheck, Tags } from "lucide-react";
+import { Bot, Flame, Globe, Palette, ShieldCheck, Tags } from "lucide-react";
 
 import { setTheme } from "@/lib/theme";
 import { AppearanceSection } from "./appearance/AppearanceSection";
+import { AssistantsSection } from "./assistants/AssistantsSection";
 import { GroupsSection } from "./groups/GroupsSection";
 import { SafetySection } from "./safety/SafetySection";
 import { SAFETY_DEFAULTS, setSafety } from "./safety/store";
@@ -18,8 +19,6 @@ export type SettingsSectionDef = {
   /** Heading above this item in the modal's left nav. Omit for the top block. */
   group?: string;
   component: ComponentType;
-  /** Not used by real jobs yet: shows a "Preview" badge. */
-  preview?: boolean;
   /** Shows "Restore defaults" in the header when set. */
   restoreDefaults?: () => void;
 };
@@ -62,5 +61,12 @@ export const settingsSections: SettingsSectionDef[] = [
     icon: Globe,
     group: "App",
     component: WebAccessSection,
+  },
+  {
+    id: "assistants",
+    label: "Assistants",
+    icon: Bot,
+    group: "App",
+    component: AssistantsSection,
   },
 ];

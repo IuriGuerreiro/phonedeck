@@ -1,19 +1,16 @@
-// Every platform the worker can drive. Add one here and it shows up across the app.
-import type { PlatformId } from "@/api";
+// Platforms the worker can automate. Same list as platforms.rs and worker/src/platforms.
+import type { PlatformId, PostVisibility } from "@/api";
 
-type PlatformInfo = {
-  id: PlatformId;
-  label: string;
-  /** Accounts are called @name there. Facebook profiles go by their full name. */
-  handles: boolean;
-};
+export type PlatformInfo = { id: PlatformId; label: string; package: string; visibilities: PostVisibility[]; /** Accounts are called @name there. Facebook profiles go by their full name. */ handles: boolean };
 
 export const PLATFORMS: PlatformInfo[] = [
-  { id: "tiktok", label: "TikTok", handles: true },
-  { id: "facebook", label: "Facebook", handles: false },
+  { id: "tiktok", label: "TikTok", package: "com.zhiliaoapp.musically", visibilities: ["private", "public"], handles: true },
+  // Instagram has no "only you" post.
+  { id: "instagram", label: "Instagram", package: "com.instagram.android", visibilities: ["public"], handles: true },
+  { id: "facebook", label: "Facebook", package: "com.facebook.katana", visibilities: ["private", "public"], handles: false },
 ];
 
-const info = (id: PlatformId) => PLATFORMS.find((p) => p.id === id);
-export const platformLabel = (id: PlatformId) => info(id)?.label ?? id;
-/** "@ana" on TikTok, "Ana Silva" on Facebook. Records from before Facebook have no platform: those are TikTok's. */
-export const accountName = (a: { platform?: PlatformId | null; username: string }) => (info(a.platform ?? "tiktok")?.handles === false ? a.username : `@${a.username}`);
+export const platformInfo = (id: string): PlatformInfo | undefined => PLATFORMS.find((p) => p.id === id);
+export const platformLabel = (id: string) => platformInfo(id)?.label ?? id;
+/** "@ana" on TikTok and Instagram, "Ana Silva" on Facebook. Records without a platform are older than both: TikTok's. */
+export const accountName = (a: { platform?: string | null; username: string }) => (platformInfo(a.platform ?? "tiktok")?.handles === false ? a.username : `@${a.username}`);

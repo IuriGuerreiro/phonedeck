@@ -1,8 +1,9 @@
 import { stat } from "node:fs/promises";
 import type { Browser } from "../devices.ts";
 import { checkScreen, parseScreen, readScreen } from "../screen-check.ts";
-import { confirmMs, pushVideo, sameCaption, type PostContent } from "./posting.ts";
 import { byDesc, byText, dismissSystemPrompts, findAny, labelRe, sleep, tap, tapAny } from "../ui.ts";
+import { confirmMs, pushVideo, remoteVideo, sameCaption } from "./posting.ts";
+import type { PostContent } from "./types.ts";
 
 const PKG = "com.zhiliaoapp.musically";
 const NEXT = [byText(labelRe("Next", "Seguinte", "Avançar", "Siguiente")), byDesc(labelRe("Next", "Seguinte", "Avançar", "Siguiente"))];
@@ -12,12 +13,9 @@ const audience = (visibility: PostContent["visibility"]) => visibility === "priv
   ? ["Only you can view this post", "Só tu podes ver esta publicação", "Only you", "Apenas tu", "Solo tú"]
   : ["Everyone can view this post", "Todos podem ver esta publicação", "Everyone", "Todos"];
 
-export const remoteVideo = (postId: number) => `/sdcard/Download/phonedeck-${postId}.mp4`;
-
-export async function prepareTikTokPost(s: Browser, serial: string, content: PostContent) {
+export async function prepareTikTokPost(s: Browser, serial: string, content: PostContent): Promise<{ ready: true }> {
   const remotePath = remoteVideo(content.postId);
-  await pushVideo(serial, content.filePath, remotePath);
-  await s.execute("mobile: broadcast", { action: "android.intent.action.MEDIA_SCANNER_SCAN_FILE", uri: `file://${remotePath}` });
+  await pushVideo(s, serial, content.filePath, remotePath);
   await s.execute("mobile: startActivity", {
     action: "android.intent.action.SEND", package: PKG, mimeType: "video/mp4", flags: "0x10000001",
     extras: [["u", "android.intent.extra.STREAM", `file://${remotePath}`]], wait: true,
@@ -55,7 +53,7 @@ async function assertReview(s: Browser, content: Pick<PostContent, "caption" | "
 }
 
 /** Presses Post once, then waits until the video is on the profile. `onPress` runs just before the tap. */
-export async function publishTikTokPost(s: Browser, username: string, content: Pick<PostContent, "caption" | "visibility" | "filePath">, onPress: () => void, note: (text: string) => void) {
+export async function publishTikTokPost(s: Browser, username: string, content: Pick<PostContent, "caption" | "visibility" | "filePath">, onPress: () => void, note: (text: string) => void): Promise<{ posted: true }> {
   await checkScreen(s, PKG);
   await assertReview(s, content);
   const button = await findAny(s, POST, 4000);

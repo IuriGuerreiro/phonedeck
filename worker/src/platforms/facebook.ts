@@ -313,6 +313,7 @@ export const facebook: Platform = {
   upright: true,
   doubleTapLikes: true,
   // Wrapped, because facebook-posting.ts also imports this file and may not have loaded yet.
+  visibilities: ["private", "public"],
   remoteVideo: (postId) => remoteVideo(postId),
   preparePost: (...args) => prepareFacebookPost(...args),
   publishPost: (...args) => publishFacebookPost(...args),
@@ -387,7 +388,7 @@ export const facebook: Platform = {
       username,
       followers: followers ?? 0,
       following: headerCount(screen, FOLLOWING) ?? 0,
-      likes: null,
+      likes: null, posts: null,
     };
   },
 

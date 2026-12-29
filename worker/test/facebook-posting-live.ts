@@ -4,7 +4,7 @@ import { closeAll, setAppiumPort } from "../src/devices.ts";
 import { runJob } from "../src/actions.ts";
 const [serial, username, filePath, flag] = process.argv.slice(2);
 if (!serial || !username || !filePath) throw new Error("Usage: node test/facebook-posting-live.ts SERIAL PROFILE_NAME MP4_PATH [--publish]");
-const server = await startAppium(4731, "/tmp/sma-facebook-posting-test");
+const server = await startAppium(4731, "/tmp/tapfleet-facebook-posting-test");
 setAppiumPort(server.port);
 const job = { serial, platform: "facebook", username, postId: Date.now() };
 try {

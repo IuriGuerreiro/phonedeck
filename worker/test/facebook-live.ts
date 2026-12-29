@@ -11,7 +11,7 @@ import { byText, sleep, tapAny } from "../src/ui.ts";
 
 const [serial, ...flags] = process.argv.slice(2);
 if (!serial) throw new Error("Usage: node test/facebook-live.ts SERIAL [--warmup [KEYWORD]] [--creator]");
-const server = await startAppium(4731, "/tmp/sma-facebook-test");
+const server = await startAppium(4731, "/tmp/tapfleet-facebook-test");
 setAppiumPort(server.port);
 const platform = "facebook";
 const show = (name: string, value: unknown) => process.stdout.write(`${name}: ${JSON.stringify(value)}\n`);

@@ -6,14 +6,14 @@ import type { Browser } from "../devices.ts";
 import { checkScreen } from "../screen-check.ts";
 import { byDesc, byText, dismissSystemPrompts, findAny, labelRe, sleep, tap, tapAny } from "../ui.ts";
 import { HOME_TAB, backToGrid, goToTabs, gridViews, nextReel, nodes, openFirstReel, openProfile, openReelDetails, openReelsGrid, same } from "./facebook.ts";
-import { NeedsAttention } from "./types.ts";
+import { NeedsAttention, type PostContent } from "./types.ts";
 import { PINNED, hasNewReel } from "./facebook-parse.ts";
-import { adbShell, confirmMs, pushVideo, sameCaption, type PostContent } from "./posting.ts";
+import { adbShell, confirmMs, pushVideo, sameCaption } from "./posting.ts";
 
 const PKG = "com.facebook.katana";
 const ALBUM = "Tapfleet";
 const DIR = `/sdcard/Movies/${ALBUM}`;
-export const remoteVideo = (postId: number) => `${DIR}/phonedeck-${postId}.mp4`;
+export const remoteVideo = (postId: number) => `${DIR}/tapfleet-${postId}.mp4`;
 
 const CREATE = [byDesc("(?i)^(create|criar|crear), .*")];
 const REEL = [byDesc(labelRe("Reel"))];
@@ -51,7 +51,7 @@ async function screenId(serial: string): Promise<string> {
   return `${pid} ${record[1]} ${record[2]}`;
 }
 
-export const prepareFacebookPost = async (s: Browser, serial: string, username: string, content: PostContent) => {
+export const prepareFacebookPost = async (s: Browser, serial: string, content: PostContent, username: string): Promise<{ ready: true }> => {
   prepared.delete(serial);
   await copyVideo(s, serial, content);
   // A fresh start: a half-made reel or an open reel would be in the way, and the gallery has to be read again.
@@ -73,6 +73,7 @@ export const prepareFacebookPost = async (s: Browser, serial: string, username: 
   await setAudience(s, content.visibility);
   await assertReview(s, content);
   prepared.set(serial, { postId: content.postId, before, screen: await screenId(serial) });
+  return { ready: true };
 };
 
 /** From the home feed to the final screen with the video in it. False when Facebook got stuck on the way. */
@@ -102,14 +103,13 @@ async function copyVideo(s: Browser, serial: string, content: PostContent) {
   await adbShell(serial, "mkdir", "-p", DIR);
   // Leftovers of earlier posts. Only names this app gives; anything else is somebody's own.
   const files = (await adbShell(serial, "ls", "-A", DIR)).split("\n").map((f) => f.trim()).filter(Boolean);
-  const other = files.find((f) => !/^phonedeck-\d+\.mp4$/.test(f));
+  const other = files.find((f) => !/^tapfleet-\d+\.mp4$/.test(f));
   if (other) throw new Error(`The phone's Movies/${ALBUM} folder has a file that isn't from Tapfleet (${other}). Move it to another folder, then try again.`);
   for (const file of files) {
     await adbShell(serial, "rm", "-f", `${DIR}/${file}`);
     await scan(`${DIR}/${file}`);
   }
-  await pushVideo(serial, content.filePath, path);
-  await scan(path);
+  await pushVideo(s, serial, content.filePath, path);
   // Every photo and video the gallery has in an album with our name, in any folder.
   const deadline = Date.now() + 20_000;
   let album: string[] = [];
@@ -200,7 +200,7 @@ async function assertReview(s: Browser, content: PostContent) {
   if (!(await findAny(s, audienceRow(content.visibility), 3000))) throw new Error("The audience on the phone differs from this draft. Prepare it again.");
 }
 
-export const publishFacebookPost = async (s: Browser, serial: string, username: string, content: PostContent, onPress: () => void, note: (text: string) => void) => {
+export const publishFacebookPost = async (s: Browser, username: string, content: PostContent, onPress: () => void, note: (text: string) => void, serial: string): Promise<{ posted: true }> => {
   await checkScreen(s, PKG);
   const ready = prepared.get(serial);
   prepared.delete(serial);
@@ -228,7 +228,7 @@ export const publishFacebookPost = async (s: Browser, serial: string, username: 
     });
     // Twice in a row: a swipe that didn't register reads one reel twice, which can look like a new one.
     seen = after && hasNewReel(ready.before, after, content.caption) ? seen + 1 : 0;
-    if (seen === 2) return;
+    if (seen === 2) return { posted: true };
   }
   throw new Error("Share was pressed, but the reel hasn't shown up on the profile yet. Check Facebook before posting again.");
 };

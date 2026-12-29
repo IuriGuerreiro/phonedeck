@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { api, type Account, type Post, type PostStatus, type PostVisibility } from "@/api";
 import { Badge } from "@/components/ui/badge";
-import { accountName, platformLabel } from "@/data/platforms";
+import { accountName, platformInfo, platformLabel } from "@/data/platforms";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { ScheduledPosts } from "./ScheduledPosts";
 
 const LABELS: Record<PostStatus, string> = {
   uploading: "Uploading video", draft: "Draft", preparing: "Preparing on phone", ready: "Ready to publish",
@@ -32,6 +33,11 @@ export default function PostingPage() {
     setAccountId((id) => list.some((a) => a.id === id) ? id : list[0]?.id ?? null);
   }
   useEffect(() => { load().catch((e: unknown) => setError(String(e))); }, []);
+  const account = accounts.find((a) => a.id === accountId);
+  const appName = account ? platformLabel(account.platform) : "the app";
+  const allowed: PostVisibility[] = platformInfo(account?.platform ?? "")?.visibilities ?? ["private", "public"];
+  // Instagram has no "only you" post: switch to one the account's platform offers.
+  useEffect(() => { if (!allowed.includes(visibility)) setVisibility(allowed[0]); }, [allowed, visibility]);
   useEffect(() => {
     if (!file) { setPreview(null); return; }
     const url = URL.createObjectURL(file); setPreview(url);
@@ -58,12 +64,11 @@ export default function PostingPage() {
       }
       await api.finishPostUpload(id);
       setCaption(""); setFile(null);
-      if (postNow) { setMessage(`Posting on ${platformLabel(account.platform)}… this can take a few minutes.`); await load(); await api.postNow(id); }
+      if (postNow) { setMessage(`Posting on ${appName}… this can take a few minutes.`); await load(); await api.postNow(id); }
     }, postNow ? "Posted. The video is on the profile." : "Draft saved.");
   }
   return <div className="flex flex-col gap-4">
     <h1 className="text-lg font-semibold">Posting</h1>
-    <p className="text-sm text-muted-foreground">Post videos to TikTok, or as Reels to Facebook.</p>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {message && <p role="status" className="text-sm text-muted-foreground">{message}</p>}
     <Card><CardHeader><CardTitle>New post</CardTitle></CardHeader><CardContent className="flex flex-col gap-4">
@@ -72,12 +77,13 @@ export default function PostingPage() {
       <label className="flex flex-col gap-1 text-sm">Video <Input disabled={busy} type="file" accept="video/mp4,.mp4" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /><span className="text-xs text-muted-foreground">MP4, up to {MAX_MB} MB</span></label>
       {preview && <video className="max-h-72 max-w-full self-start rounded-lg" src={preview} controls preload="metadata" />}
       <label className="flex flex-col gap-1 text-sm">Caption and hashtags<textarea disabled={busy} value={caption} onChange={(e) => setCaption(e.target.value)} maxLength={2200} rows={3} className="rounded-lg border bg-transparent p-2 text-sm" placeholder="Write a caption…" /></label>
-      <div className="flex items-center gap-2 text-sm">Visibility{(["private", "public"] satisfies PostVisibility[]).map((v) => <Button key={v} size="sm" disabled={busy} variant={visibility === v ? "secondary" : "outline"} onClick={() => setVisibility(v)}>{v === "private" ? "Only you" : "Everyone"}</Button>)}</div>
+      <div className="flex items-center gap-2 text-sm">Visibility{allowed.map((v) => <Button key={v} size="sm" disabled={busy} variant={visibility === v ? "secondary" : "outline"} onClick={() => setVisibility(v)}>{v === "private" ? "Only you" : "Everyone"}</Button>)}</div>
       <div className="flex flex-wrap gap-2">
         <Button disabled={busy || !file || !caption.trim() || accountId === null} onClick={() => saveDraft(true)}>Post now · {visibility === "private" ? "Only you" : "Everyone"}</Button>
         <Button variant="outline" disabled={busy || !file || !caption.trim() || accountId === null} onClick={() => saveDraft(false)}>Save draft</Button>
       </div>
     </CardContent></Card>
+    <ScheduledPosts />
     <div className="flex items-center justify-between"><h2 className="font-medium">Your posts</h2><Button size="sm" variant="ghost" disabled={busy} onClick={() => action(load, "Posts refreshed")}>Refresh</Button></div>
     {!posts.length && <p className="text-sm text-muted-foreground">No drafts yet.</p>}
     {posts.map((post) => <Card key={post.id}><CardContent className="flex flex-col gap-3">
@@ -87,7 +93,6 @@ export default function PostingPage() {
       {post.error && <p className="text-sm text-destructive">{post.error}</p>}
       {post.status === "ready" && <p className="text-sm text-muted-foreground">Review the video on the phone. Publish submits it to {platformLabel(post.platform)} with the caption and visibility shown here.</p>}
       {post.status === "uncertain" && <p className="text-sm text-muted-foreground">Check this account on {platformLabel(post.platform)} to see whether the video was posted. This draft will not be retried automatically.</p>}
-      {post.status === "submitted" && <a className="self-start text-sm underline" href="#video-analytics">Open video analytics</a>}
       <div className="flex flex-wrap gap-2">
         {["draft", "failed"].includes(post.status) && <Button size="sm" disabled={busy} onClick={() => action(() => api.postNow(post.id), "Posted. The video is on the profile.")}>Post now · {post.visibility === "private" ? "Only you" : "Everyone"}</Button>}
         {["draft", "failed", "ready"].includes(post.status) && <Button size="sm" variant="outline" disabled={busy} onClick={() => action(() => api.preparePost(post.id), "Video prepared. Review it on the phone, then choose Publish.")}>{post.status === "ready" ? "Prepare again" : "Prepare on phone"}</Button>}

@@ -1,5 +1,6 @@
-// Made-up screens: real captcha samples don't exist yet.
+// Made-up screens, plus real samples in fixtures/.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { classify, findBlock, fingerprint } from "../src/screen-check.ts";
 
@@ -38,4 +39,18 @@ test("labels popups and unknown screens, and notices unchanged screens", () => {
   assert.equal(fingerprint(screen(el("a")), PKG), fingerprint(screen(el("a")), PKG));
   assert.notEqual(fingerprint(screen(el("a")), PKG), fingerprint(screen(el("b")), PKG));
   assert.equal(fingerprint(screen(), PKG), "");
+});
+
+const IG = "com.instagram.android";
+const ig = (...texts: string[]) => findBlock(screen(...texts.map((t) => el(t, { pkg: IG }))).replaceAll(PKG, IG), IG)?.kind ?? null;
+
+test("recognizes Instagram checkpoints, action blocks and logouts", () => {
+  const real = readFileSync(new URL("./fixtures/instagram-selfie-checkpoint.xml", import.meta.url), "utf8");
+  assert.equal(findBlock(real, IG)?.kind, "captcha");
+  for (const t of ["Help us confirm it's you", "Ajuda-nos a confirmar que és tu", "Suspicious login attempt"]) assert.equal(ig(t), "captcha", t);
+  for (const t of ["Try Again Later", "Tenta novamente mais tarde", "We restrict certain activity to protect our community.", "Your account has been disabled"])
+    assert.equal(ig(t), "account_warning", t);
+  for (const t of ["Forgot password?", "Esqueceste-te da palavra-passe?", "Log in to Instagram"]) assert.equal(ig(t), "logged_out", t);
+  assert.equal(ig("Reels"), null);
+  assert.equal(ig("Seguidores"), null);
 });

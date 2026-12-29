@@ -1,5 +1,9 @@
+mod selling;
 mod platforms;
 mod posting;
+mod post_schedule;
+mod mcp;
+mod rename;
 mod video_analytics;
 mod adb;
 mod db;
@@ -91,7 +95,7 @@ async fn restart_worker(app: AppHandle) -> CmdResult<()> {
 
 /// Runs one job on one phone, records it in `job_runs`, and updates the
 /// account it was about (if any).
-/// `job` is e.g. `{ "action": "warmup", "platform": "tiktok", "username": "x", "minutes": 10 }`.
+/// `job` is e.g. `{ "action": "warmup", "platform": "tiktok", "username": "x", "minutes": 10 }` (platform: see `platforms::SUPPORTED`).
 #[tauri::command]
 async fn run_job(app: AppHandle, serial: String, job: Value) -> CmdResult<Value> {
     execute_job(&app, serial, job).await
@@ -131,10 +135,13 @@ pub(crate) async fn execute_job(app: &AppHandle, serial: String, job: Value) -> 
     if action == "account_analytics" {
         if let Ok(result) = &reply {
             let count = |key: &str| result[key].as_i64().filter(|v| *v >= 0).ok_or_else(|| format!("Invalid account metric: {key}"));
-            // Facebook has no total likes.
-            let likes = if result["likes"].is_null() { None } else { Some(count("likes")?) };
+            // Not every profile shows these (Instagram has no total likes): missing or null is fine.
+            let optional = |key: &str| match &result[key] {
+                Value::Null => Ok(None),
+                v => v.as_i64().filter(|v| *v >= 0).map(Some).ok_or_else(|| format!("Invalid account metric: {key}")),
+            };
             db.save_account_snapshot(&serial, job["platform"].as_str().ok_or("Missing platform")?,
-                job["username"].as_str().ok_or("Missing username")?, count("followers")?, count("following")?, likes).map_err(err)?;
+                job["username"].as_str().ok_or("Missing username")?, count("followers")?, count("following")?, optional("likes")?, optional("posts")?).map_err(err)?;
         }
     }
     reply.map_err(|e| e.message)
@@ -230,6 +237,12 @@ fn set_group_member(db: State<'_, Db>, group_id: i64, account_id: i64, member: b
     db.set_group_member(group_id, account_id, member)
 }
 
+/// Warm-up minutes per day, for the dashboard chart.
+#[tauri::command(async)]
+fn warmup_days(db: State<'_, Db>, days: Option<u32>) -> CmdResult<Vec<db::DayMinutes>> {
+    db.warmup_days(days.unwrap_or(7))
+}
+
 /// Accounts on one phone, or on every phone when `serial` is omitted.
 #[tauri::command(async)]
 fn list_accounts(db: State<'_, Db>, serial: Option<String>) -> CmdResult<Vec<Account>> {
@@ -307,11 +320,16 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            let data_dir = app.path().app_data_dir()?;
+            // Before the window opens: its webview data lives in this dir too.
+            let data_dir = rename::data_dir(app.path().app_data_dir()?);
             std::fs::create_dir_all(&data_dir)?;
+            if let Some(config) = app.config().app.windows.first() {
+                tauri::WebviewWindowBuilder::from_config(app.handle(), config)?.build()?;
+            }
             setup::init(&data_dir);
+            app.manage(selling::SaleMedia::new(data_dir.join("selling"))?);
             app.manage(posting::Media::new(data_dir.join("posting"))?);
-            app.manage(Db::open(&data_dir.join("sma.db"))?);
+            app.manage(Db::open(&rename::db_path(&data_dir))?);
 
             // Before the worker: its progress events update this.
             app.manage(live::Live::default());
@@ -324,6 +342,8 @@ pub fn run() {
             app.manage(web);
             app.manage(scheduler::Scheduler::default());
             scheduler::start(app.handle());
+            post_schedule::start(app.handle());
+            app.manage(mcp::start(app.handle(), &data_dir));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -350,12 +370,17 @@ pub fn run() {
             get_warmup,
             set_warmup,
             usage_today,
+            warmup_days,
             save_group,
             delete_group,
             set_group_member,
             list_accounts,
             account_snapshots,
             video_analytics::video_readings,
+            selling::list_sale_items,
+            selling::create_sale_item,
+            selling::upload_sale_photo,
+            selling::control_sale_listing,
             posting::list_posts,
             posting::create_post,
             posting::upload_post_chunk,
@@ -364,6 +389,12 @@ pub fn run() {
             posting::prepare_post,
             posting::publish_post,
             posting::post_now,
+            post_schedule::list_scheduled_posts,
+            post_schedule::approve_scheduled_post,
+            post_schedule::cancel_scheduled_post,
+            post_schedule::dismiss_scheduled_post,
+            mcp::mcp_info,
+            mcp::set_mcp,
             delete_account,
             recent_runs,
             setup::setup_status,
@@ -383,6 +414,7 @@ pub fn run() {
         .run(|app, event| {
             if let RunEvent::Exit = event {
                 app.state::<Worker>().stop();
+                app.state::<mcp::Mcp>().stop();
                 app.state::<viewer::Viewers>().close_all();
             }
         });

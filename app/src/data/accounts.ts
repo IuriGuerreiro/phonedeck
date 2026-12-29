@@ -8,7 +8,7 @@ export const accountsApi = {
   list: () => api.listAccounts(),
   remove: api.deleteAccount,
 
-  /** Reads the platform's logged-in accounts on a phone and saves them. Returns the usernames found. */
+  /** Reads the accounts logged in to `platform` on a phone and saves them. Returns the usernames found. */
   async sync(serial: string, platform: PlatformId): Promise<string[]> {
     const r = (await api.runJob(serial, { action: "list_accounts", platform })) as { accounts?: string[] };
     return r?.accounts ?? [];

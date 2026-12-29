@@ -6,7 +6,8 @@
 //! - Everything else serves the UI.
 //!
 //! The UI is public; every `/api` call needs the token from Settings → Web access.
-//! `SMA_WEB_ADDR` changes the address (default `0.0.0.0:1440`); `SMA_WEB=0` turns it off.
+//! `TAPFLEET_WEB_ADDR` changes the address (default `0.0.0.0:1440`); `TAPFLEET_WEB=0` turns it off.
+//! The old `SMA_*` names still work.
 use std::{
     net::SocketAddr,
     path::{Path as FsPath, PathBuf},
@@ -58,7 +59,7 @@ struct Ctx {
 /// Starts the server in the background. Never fails the app: problems end up in `WebInfo.error`.
 pub fn start(app: &AppHandle, data_dir: &FsPath) -> WebInfo {
     let token = load_or_create_token(data_dir);
-    let addr = std::env::var("SMA_WEB_ADDR").unwrap_or_else(|_| "0.0.0.0:1440".into());
+    let addr = crate::rename::var("WEB_ADDR").unwrap_or_else(|| "0.0.0.0:1440".into());
     let port = addr.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(1440);
     let off = |error: Option<String>| WebInfo {
         enabled: false,
@@ -69,12 +70,12 @@ pub fn start(app: &AppHandle, data_dir: &FsPath) -> WebInfo {
         error,
     };
 
-    if std::env::var("SMA_WEB").as_deref() == Ok("0") {
+    if crate::rename::var("WEB").as_deref() == Some("0") {
         return off(None);
     }
     let addr: SocketAddr = match addr.parse() {
         Ok(a) => a,
-        Err(e) => return off(Some(format!("Bad SMA_WEB_ADDR {addr:?}: {e}"))),
+        Err(e) => return off(Some(format!("Bad TAPFLEET_WEB_ADDR {addr:?}: {e}"))),
     };
     // Bind now so a busy port shows up as an error instead of failing silently later.
     let listener = match std::net::TcpListener::bind(addr).and_then(|l| l.set_nonblocking(true).map(|_| l)) {
@@ -116,7 +117,7 @@ pub fn start(app: &AppHandle, data_dir: &FsPath) -> WebInfo {
     } else {
         vec![format!("http://{addr}")]
     };
-    println!("[web] PhoneDeck web access on {}", urls.join(", "));
+    println!("[web] Tapfleet web access on {}", urls.join(", "));
     let local_ip = if addr.ip().is_unspecified() { "127.0.0.1".to_string() } else { addr.ip().to_string() };
     let local_url = Some(format!("http://{local_ip}:{port}"));
     WebInfo { enabled: true, port, token, urls, local_url, error: None }
@@ -147,11 +148,15 @@ struct MirrorQuery {
 }
 
 fn authorized(ctx: &Ctx, headers: &HeaderMap, query: Option<&str>) -> bool {
-    let bearer = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "));
-    bearer.or(query).is_some_and(|t| same(t.as_bytes(), ctx.token.as_bytes()))
+    bearer(headers).or(query).is_some_and(|t| same(t.as_bytes(), ctx.token.as_bytes()))
+}
+
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "))
+}
+
+pub(crate) fn has_bearer(headers: &HeaderMap, token: &str) -> bool {
+    bearer(headers).is_some_and(|t| same(t.as_bytes(), token.as_bytes()))
 }
 
 /// Compare without stopping at the first difference, so timing doesn't leak the token.
@@ -189,12 +194,12 @@ async fn command(State(ctx): State<Ctx>, Path(name): Path<String>, headers: Head
     }
 }
 
-enum Reply {
+pub(crate) enum Reply {
     Json(Value),
     Bytes(Vec<u8>),
 }
 
-fn arg<T: DeserializeOwned>(args: &Value, key: &str) -> Result<T, String> {
+pub(crate) fn arg<T: DeserializeOwned>(args: &Value, key: &str) -> Result<T, String> {
     serde_json::from_value(args.get(key).cloned().unwrap_or(Value::Null)).map_err(|e| format!("Bad argument `{key}`: {e}"))
 }
 
@@ -203,13 +208,13 @@ fn to_json<T: Serialize>(r: Result<T, String>) -> Result<Reply, String> {
 }
 
 /// Runs blocking work (adb, SQLite) off the async threads.
-async fn blocking<T: Send + 'static>(app: &AppHandle, f: impl FnOnce(&AppHandle) -> T + Send + 'static) -> Result<T, String> {
+pub(crate) async fn blocking<T: Send + 'static>(app: &AppHandle, f: impl FnOnce(&AppHandle) -> T + Send + 'static) -> Result<T, String> {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || f(&app)).await.map_err(|e| e.to_string())
 }
 
 /// The same commands the window can call (see `generate_handler!` in lib.rs).
-async fn dispatch(app: &AppHandle, name: &str, a: Value) -> Result<Reply, String> {
+pub(crate) async fn dispatch(app: &AppHandle, name: &str, a: Value) -> Result<Reply, String> {
     match name {
         "list_devices" => to_json(blocking(app, |x| crate::list_devices(x.state())).await?),
         "rename_device" => {
@@ -220,6 +225,16 @@ async fn dispatch(app: &AppHandle, name: &str, a: Value) -> Result<Reply, String
         "restart_worker" => to_json(crate::restart_worker(app.clone()).await),
         "run_job" => to_json(crate::execute_job(app, arg(&a, "serial")?, arg(&a, "job")?).await),
         "stop_job" => to_json(crate::stop_job(app.state(), arg(&a, "serial")?).await),
+        "control_sale_listing" => to_json(crate::selling::control_sale_listing(app.clone(), arg(&a, "id")?, arg(&a, "operation")?).await),
+        "upload_sale_photo" => {
+            let (id, offset, data) = (arg(&a, "id")?, arg(&a, "offset")?, arg(&a, "data")?);
+            to_json(blocking(app, move |x| crate::selling::upload_sale_photo(x.state(), x.state(), id, offset, data)).await?)
+        }
+        "list_sale_items" => to_json(blocking(app, |x| crate::selling::list_sale_items(x.state())).await?),
+        "create_sale_item" => {
+            let draft = arg(&a, "draft")?;
+            to_json(blocking(app, move |x| crate::selling::create_sale_item(x.state(), draft)).await?)
+        }
         "list_posts" => to_json(blocking(app, |x| crate::posting::list_posts(x.state())).await?),
         "create_post" => {
             let (account_id, name, caption, visibility, bytes) = (arg(&a, "accountId")?, arg(&a, "name")?, arg(&a, "caption")?, arg(&a, "visibility")?, arg(&a, "bytes")?);
@@ -240,6 +255,24 @@ async fn dispatch(app: &AppHandle, name: &str, a: Value) -> Result<Reply, String
         "prepare_post" => to_json(crate::posting::prepare_post(app.clone(), arg(&a, "id")?).await),
         "publish_post" => to_json(crate::posting::publish_post(app.clone(), arg(&a, "id")?).await),
         "post_now" => to_json(crate::posting::post_now(app.clone(), arg(&a, "id")?).await),
+        "list_scheduled_posts" => to_json(blocking(app, |x| crate::post_schedule::list_scheduled_posts(x.state())).await?),
+        "approve_scheduled_post" => {
+            let (id, run_at) = (arg(&a, "id")?, arg(&a, "runAt")?);
+            to_json(blocking(app, move |x| crate::post_schedule::approve_scheduled_post(x.state(), id, run_at)).await?)
+        }
+        "cancel_scheduled_post" => {
+            let id = arg(&a, "id")?;
+            to_json(blocking(app, move |x| crate::post_schedule::cancel_scheduled_post(x.state(), id)).await?)
+        }
+        "dismiss_scheduled_post" => {
+            let id = arg(&a, "id")?;
+            to_json(blocking(app, move |x| crate::post_schedule::dismiss_scheduled_post(x.state(), id)).await?)
+        }
+        "mcp_info" => to_json(blocking(app, |x| crate::mcp::mcp_info(x.state(), x.state())).await?),
+        "set_mcp" => {
+            let settings = arg(&a, "settings")?;
+            to_json(blocking(app, move |x| crate::mcp::set_mcp(x.state(), settings)).await?)
+        }
         "video_readings" => to_json(blocking(app, |x| crate::video_analytics::video_readings(x.state())).await?),
         "account_snapshots" => to_json(blocking(app, |x| crate::account_snapshots(x.state())).await?),
         "list_groups" => to_json(blocking(app, |x| crate::list_groups(x.state())).await?),
@@ -292,6 +325,10 @@ async fn dispatch(app: &AppHandle, name: &str, a: Value) -> Result<Reply, String
         "usage_today" => {
             let (serial, platform, username): (String, String, String) = (arg(&a, "serial")?, arg(&a, "platform")?, arg(&a, "username")?);
             to_json(blocking(app, move |x| crate::usage_today(x.state(), serial, platform, username)).await?)
+        }
+        "warmup_days" => {
+            let days: Option<u32> = arg(&a, "days")?;
+            to_json(blocking(app, move |x| crate::warmup_days(x.state(), days)).await?)
         }
         "list_alerts" => to_json(blocking(app, |x| crate::alerts::list_alerts(x.state())).await?),
         "resolve_alert" => {
@@ -442,7 +479,7 @@ fn load_or_create_token(data_dir: &FsPath) -> String {
     token
 }
 
-fn random_hex(n: usize) -> String {
+pub(crate) fn random_hex(n: usize) -> String {
     use std::io::Read;
     let mut buf = vec![0u8; n];
     let ok = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut buf)).is_ok();
@@ -490,6 +527,16 @@ mod tests {
         assert!(same(b"abc", b"abc"));
         assert!(!same(b"abc", b"abd"));
         assert!(!same(b"abc", b"abcd"));
+    }
+
+    #[test]
+    fn reads_the_token_from_the_header_only() {
+        let mut h = HeaderMap::new();
+        assert!(!has_bearer(&h, "abc"));
+        h.insert(header::AUTHORIZATION, "Bearer abd".parse().unwrap());
+        assert!(!has_bearer(&h, "abc"));
+        h.insert(header::AUTHORIZATION, "Bearer abc".parse().unwrap());
+        assert!(has_bearer(&h, "abc"));
     }
 
     #[test]

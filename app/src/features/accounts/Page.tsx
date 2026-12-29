@@ -7,11 +7,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import type { PlatformId } from "@/api";
 import { accountsApi, type Account } from "@/data/accounts";
 import { PLATFORMS, accountName, platformLabel } from "@/data/platforms";
 import { deviceLabel, devicesApi, isReady, type Device } from "@/data/devices";
 import { useGroups } from "@/data/groups";
+import type { PlatformId } from "@/api";
 import { timeAgo } from "@/lib/time";
 import { useSettings } from "@/settings/SettingsContext";
 import { toOptions, useWarmupSettings } from "@/settings/warmup/store";
@@ -42,6 +42,8 @@ function AccountList() {
   const [deviceFilter, setDeviceFilter] = useState<string | null>(null);
   const { groups, error: groupsError } = useGroups();
   const [groupFilter, setGroupFilter] = useState<number | null>(null);
+  /** null = all platforms. Also picks what Sync reads. */
+  const [platformFilter, setPlatformFilter] = useState<PlatformId | null>(null);
   const warmup = toOptions(useWarmupSettings());
   const { openSettings } = useSettings();
   // Set by Stop so "Warm up all" doesn't start the next account.
@@ -55,7 +57,7 @@ function AccountList() {
   useEffect(refresh, [refresh]);
 
   const job = useJobRunner(refresh);
-  const visible = accounts.filter((a) => (deviceFilter === null || a.serial === deviceFilter) && (groupFilter === null || groups.some((g) => g.id === groupFilter && g.accountIds.includes(a.id))));
+  const visible = accounts.filter((a) => (deviceFilter === null || a.serial === deviceFilter) && (platformFilter === null || a.platform === platformFilter) && (groupFilter === null || groups.some((g) => g.id === groupFilter && g.accountIds.includes(a.id))));
   const device = (serial: string) => devices.find((d) => d.serial === serial);
   const canWarm = (a: Account) => a.status === "ok" && isReady(device(a.serial));
 
@@ -70,16 +72,19 @@ function AccountList() {
     }
   }
 
-  async function syncAccounts(platform: PlatformId) {
+  async function syncAccounts() {
     const targets = devices.filter((d) => isReady(d) && (deviceFilter === null || d.serial === deviceFilter));
     if (!targets.length) return toast.error("No ready phones. Plug one in first.");
+    const platforms = PLATFORMS.filter((p) => platformFilter === null || p.id === platformFilter);
     let found = 0;
     for (const d of targets) {
-      await job.run(`Syncing ${platformLabel(platform)} on ${deviceLabel(d)}`, d.serial, async () => {
-        found += (await accountsApi.sync(d.serial, platform)).length;
-      });
+      for (const p of platforms) {
+        await job.run(`Syncing ${p.label} on ${deviceLabel(d)}`, d.serial, async () => {
+          found += (await accountsApi.sync(d.serial, p.id)).length;
+        });
+      }
     }
-    toast.success(`Found ${found} ${platformLabel(platform)} account${found === 1 ? "" : "s"}`);
+    toast.success(`Found ${found} account${found === 1 ? "" : "s"}`);
   }
 
   function stop() {
@@ -94,11 +99,9 @@ function AccountList() {
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
         <CardTitle>Accounts</CardTitle>
         <div className="flex gap-2">
-          {PLATFORMS.map((p) => (
-            <Button key={p.id} variant="outline" size="sm" disabled={!idle} onClick={() => syncAccounts(p.id)}>
-              <Search /> Sync {p.label}
-            </Button>
-          ))}
+          <Button variant="outline" size="sm" disabled={!idle} onClick={syncAccounts}>
+            <Search /> Sync {platformFilter ? platformLabel(platformFilter) : "all"} accounts
+          </Button>
           <Button variant="ghost" size="sm" onClick={() => openSettings("warmup")}>
             <Settings2 /> Warm-up settings
           </Button>
@@ -119,6 +122,10 @@ function AccountList() {
           <Button disabled={!idle || !visible.some(canWarm)} onClick={warmUpAll}>
             <Flame /> Warm up {visible.length === accounts.length ? "all" : "shown"}
           </Button>
+        </div>
+        <div className="flex flex-wrap gap-1" aria-label="Filter by platform">
+          <FilterChip active={platformFilter === null} onClick={() => setPlatformFilter(null)}>All platforms</FilterChip>
+          {PLATFORMS.map((p) => <FilterChip key={p.id} active={platformFilter === p.id} onClick={() => setPlatformFilter(p.id)}>{p.label} ({accounts.filter((a) => a.platform === p.id).length})</FilterChip>)}
         </div>
         <div className="flex flex-wrap gap-1" aria-label="Filter by group">
           <FilterChip active={groupFilter === null} onClick={() => setGroupFilter(null)}>All groups</FilterChip>
@@ -146,7 +153,7 @@ function AccountList() {
 
         {visible.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            {accounts.length ? "No accounts match these filters." : "No accounts yet. Log in to an app on a phone, then press its Sync button."}
+            {accounts.length ? "No accounts match these filters." : "No accounts yet. Log in to TikTok, Instagram or Facebook on a phone, then use Sync."}
           </p>
         ) : (
           <Table>

@@ -1,26 +1,58 @@
-//! What the app needs to know about each platform. The phone automation lives in worker/src/platforms.
-use tauri::Url;
+//! Platforms the worker can automate, and the rules that differ between them.
 
-pub fn supported(platform: &str) -> bool {
-    matches!(platform, "tiktok" | "facebook")
+/// Ids the worker accepts as `platform` (see worker/src/platforms/index.ts).
+pub const SUPPORTED: &[&str] = &["tiktok", "instagram", "facebook"];
+
+pub fn is_supported(platform: &str) -> bool {
+    SUPPORTED.contains(&platform)
 }
 
-/// "@ana" on TikTok, "Ana Silva" on Facebook.
+pub fn label(platform: &str) -> &str {
+    match platform {
+        "tiktok" => "TikTok",
+        "instagram" => "Instagram",
+        "facebook" => "Facebook",
+        other => other,
+    }
+}
+
+/// "@ana" on TikTok and Instagram, "Ana Silva" on Facebook.
 pub fn account_name(platform: &str, username: &str) -> String {
     if platform == "facebook" { username.to_string() } else { format!("@{username}") }
 }
 
-/// Whether `url` is the permanent address of this account's video `id`.
-pub fn is_video_url(platform: &str, url: &Url, username: &str, id: &str) -> bool {
-    if url.scheme() != "https" { return false; }
-    let path = url.path();
+/// Post visibilities the platform offers. Instagram has no "only you" post.
+pub fn visibilities(platform: &str) -> &'static [&'static str] {
     match platform {
-        "tiktok" => url.host_str() == Some("www.tiktok.com")
-            && ["video", "photo"].iter().any(|kind| path.eq_ignore_ascii_case(&format!("/@{username}/{kind}/{id}"))),
-        // Facebook's reel links don't name the owner; the worker checks it on screen.
-        "facebook" => url.host_str() == Some("www.facebook.com") && path == format!("/reel/{id}"),
-        _ => false,
+        "tiktok" | "facebook" => &["private", "public"],
+        "instagram" => &["public"],
+        _ => &[],
     }
+}
+
+/// Checks that a collected video's id and link belong to `username` on `platform`.
+/// Instagram and Facebook links don't name the owner; the worker checks that on the phone.
+pub fn check_video(platform: &str, username: &str, id: &str, url: &str) -> Result<(), String> {
+    let parsed = tauri::Url::parse(url).map_err(|e| e.to_string())?;
+    let path = parsed.path();
+    let ok = match platform {
+        "tiktok" => {
+            !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())
+                && parsed.scheme() == "https" && parsed.host_str() == Some("www.tiktok.com")
+                && ["video", "photo"].iter().any(|kind| path.eq_ignore_ascii_case(&format!("/@{username}/{kind}/{id}")))
+        }
+        "instagram" => {
+            (5..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                && parsed.scheme() == "https" && parsed.host_str() == Some("www.instagram.com")
+                && ["reel", "p"].iter().any(|kind| path == format!("/{kind}/{id}/"))
+        }
+        "facebook" => {
+            !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())
+                && parsed.scheme() == "https" && parsed.host_str() == Some("www.facebook.com") && path == format!("/reel/{id}")
+        }
+        _ => false,
+    };
+    if ok { Ok(()) } else { Err(format!("Invalid {} video id or URL", label(platform))) }
 }
 
 #[cfg(test)]
@@ -28,14 +60,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn accepts_only_the_platforms_own_video_links() {
-        let ok = |platform, url: &str| is_video_url(platform, &Url::parse(url).unwrap(), "one", "123");
-        assert!(ok("tiktok", "https://www.tiktok.com/@one/video/123"));
-        assert!(ok("facebook", "https://www.facebook.com/reel/123"));
-        assert!(!ok("facebook", "https://www.facebook.com/reel/124"));
-        assert!(!ok("facebook", "http://www.facebook.com/reel/123"));
-        assert!(!ok("facebook", "https://evil.test/reel/123"));
-        assert!(!ok("tiktok", "https://www.facebook.com/reel/123"));
-        assert!(!ok("other", "https://www.tiktok.com/@one/video/123"));
+    fn checks_video_links_per_platform() {
+        assert!(check_video("tiktok", "one", "123", "https://www.tiktok.com/@one/video/123").is_ok());
+        assert!(check_video("tiktok", "one", "123", "https://www.tiktok.com/@two/video/123").is_err());
+        assert!(check_video("tiktok", "one", "abc", "https://www.tiktok.com/@one/video/abc").is_err());
+        assert!(check_video("instagram", "one", "DAbc_12-x", "https://www.instagram.com/reel/DAbc_12-x/").is_ok());
+        assert!(check_video("instagram", "one", "DAbc_12-x", "https://www.instagram.com/p/DAbc_12-x/").is_ok());
+        assert!(check_video("instagram", "one", "DAbc", "https://www.instagram.com/reel/DAbc/").is_err());
+        assert!(check_video("instagram", "one", "DAbc_12-x", "https://evil.com/reel/DAbc_12-x/").is_err());
+        assert!(check_video("facebook", "Ana Silva", "123", "https://www.facebook.com/reel/123").is_ok());
+        assert!(check_video("facebook", "Ana Silva", "123", "https://www.facebook.com/reel/124").is_err());
+        assert!(check_video("facebook", "Ana Silva", "123", "http://www.facebook.com/reel/123").is_err());
+        assert!(check_video("facebook", "Ana Silva", "123", "https://evil.test/reel/123").is_err());
+        assert!(check_video("other", "one", "123", "https://www.tiktok.com/@one/video/123").is_err());
+    }
+
+    #[test]
+    fn instagram_posts_are_public_only() {
+        assert_eq!(visibilities("instagram"), &["public"]);
+        assert_eq!(visibilities("tiktok"), &["private", "public"]);
+        assert!(is_supported("instagram") && is_supported("facebook") && !is_supported("other"));
     }
 }

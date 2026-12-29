@@ -11,8 +11,9 @@ pub struct AccountSnapshot {
     pub captured_at: String,
     pub followers: i64,
     pub following: i64,
-    /// None when the platform has no such total.
+    /// Total likes (TikTok) and post count (Instagram); null where the profile doesn't show it.
     pub likes: Option<i64>,
+    pub posts: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -148,19 +149,54 @@ const MIGRATIONS: &[&str] = &[r#"
     );
     CREATE INDEX alerts_open ON alerts(serial) WHERE resolved_at IS NULL;
 "#, r#"
-    -- likes may be missing: Facebook has no total. SQLite can't drop NOT NULL in place.
+    -- Instagram profiles show a post count instead of total likes, so both are optional.
     CREATE TABLE account_snapshots_new (
         id INTEGER PRIMARY KEY,
         account_id INTEGER NOT NULL,
         captured_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
         followers INTEGER NOT NULL CHECK(followers >= 0),
         following INTEGER NOT NULL CHECK(following >= 0),
-        likes INTEGER CHECK(likes >= 0)
+        likes INTEGER CHECK(likes >= 0),
+        posts INTEGER CHECK(posts >= 0)
     );
-    INSERT INTO account_snapshots_new SELECT id, account_id, captured_at, followers, following, likes FROM account_snapshots;
+    INSERT INTO account_snapshots_new(id, account_id, captured_at, followers, following, likes)
+        SELECT id, account_id, captured_at, followers, following, likes FROM account_snapshots;
     DROP TABLE account_snapshots;
     ALTER TABLE account_snapshots_new RENAME TO account_snapshots;
     CREATE INDEX account_snapshots_account ON account_snapshots(account_id, id);
+"#, r#"
+    CREATE TABLE sale_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 200),
+        description TEXT NOT NULL,
+        price_minor INTEGER NOT NULL CHECK(price_minor > 0),
+        currency TEXT NOT NULL CHECK(currency IN ('EUR','GBP','USD')),
+        condition TEXT NOT NULL CHECK(condition IN ('new','like_new','good','fair','for_parts')),
+        sold INTEGER NOT NULL DEFAULT 0 CHECK(sold IN (0,1))
+    );
+    CREATE TABLE sale_listings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        item_id INTEGER NOT NULL REFERENCES sale_items(id) ON DELETE CASCADE,
+        marketplace TEXT NOT NULL CHECK(marketplace IN ('ebay','vinted','wallapop','olx')),
+        transport TEXT NOT NULL CHECK(transport IN ('phone','api')),
+        status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','preparing','ready','publishing','published','uncertain','ended','failed')),
+        CHECK(transport = 'phone' OR marketplace = 'ebay'),
+        UNIQUE(item_id, marketplace)
+    );
+"#, r#"
+    ALTER TABLE sale_listings ADD COLUMN serial TEXT;
+    ALTER TABLE sale_listings ADD COLUMN remote_url TEXT;
+    ALTER TABLE sale_listings ADD COLUMN error TEXT;
+    ALTER TABLE sale_listings ADD COLUMN operation TEXT;
+    ALTER TABLE sale_items ADD COLUMN photo_bytes INTEGER NOT NULL DEFAULT 0;
+"#, r#"
+    CREATE TABLE post_schedules (
+        post_id  INTEGER PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE,
+        run_at   INTEGER NOT NULL,            -- seconds since the Unix epoch
+        approved INTEGER NOT NULL,
+        status   TEXT NOT NULL CHECK(status IN ('scheduled', 'posting', 'posted', 'failed', 'missed', 'cancelled')),
+        note     TEXT
+    );
 "#, r#"
     -- Snapshots now go with their account. Left behind, they showed up under the next account that got the same id.
     CREATE TABLE account_snapshots_new (
@@ -169,9 +205,11 @@ const MIGRATIONS: &[&str] = &[r#"
         captured_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
         followers INTEGER NOT NULL CHECK(followers >= 0),
         following INTEGER NOT NULL CHECK(following >= 0),
-        likes INTEGER CHECK(likes >= 0)
+        likes INTEGER CHECK(likes >= 0),
+        posts INTEGER CHECK(posts >= 0)
     );
-    INSERT INTO account_snapshots_new SELECT id, account_id, captured_at, followers, following, likes FROM account_snapshots WHERE account_id IN (SELECT id FROM accounts);
+    INSERT INTO account_snapshots_new(id, account_id, captured_at, followers, following, likes, posts)
+        SELECT id, account_id, captured_at, followers, following, likes, posts FROM account_snapshots WHERE account_id IN (SELECT id FROM accounts);
     DROP TABLE account_snapshots;
     ALTER TABLE account_snapshots_new RENAME TO account_snapshots;
     CREATE INDEX account_snapshots_account ON account_snapshots(account_id, id);
@@ -207,6 +245,19 @@ pub struct Account {
     pub status: String,
     pub note: Option<String>,
     pub last_warmup_at: Option<String>,
+    /// Last 7 days. A captcha counts as the user labelled it, else as guessed.
+    pub captchas_7d: u32,
+    /// Failed jobs in the last 7 days that say something about the account: not PC or
+    /// connection trouble, and not stops that became an alert.
+    pub errors_7d: u32,
+}
+
+/// Warm-up minutes on one local day, all accounts.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct DayMinutes {
+    /// "YYYY-MM-DD"
+    pub date: String,
+    pub minutes: u32,
 }
 
 /// What a finished job means for an account's row.
@@ -236,7 +287,10 @@ impl Db {
             [],
         )?;
         conn.execute("UPDATE posts SET status = 'failed', error = 'App closed during preparation. Prepare this draft again.' WHERE status IN ('preparing', 'ready')", [])?;
-        conn.execute("UPDATE posts SET status = 'uncertain', error = 'App closed while publishing. Check the app before posting again.' WHERE status = 'publishing'", [])?;
+        conn.execute("UPDATE posts SET status = 'uncertain', error = 'App closed while publishing. Check the app on the phone before posting again.' WHERE status = 'publishing'", [])?;
+        conn.execute("UPDATE post_schedules SET status = 'failed', note = 'App closed while publishing. Check the app on the phone before posting again.' WHERE status = 'posting'", [])?;
+        conn.execute("UPDATE sale_listings SET status='failed', error='App closed during preparation. Prepare again.' WHERE status IN ('preparing','ready')", [])?;
+        conn.execute("UPDATE sale_listings SET status='uncertain', error='App closed during a remote change. Check Wallapop before retrying.' WHERE status='publishing'", [])?;
         Ok(Self(Mutex::new(conn)))
     }
 
@@ -343,7 +397,10 @@ impl Db {
             .query_row(
                 "SELECT COALESCE(SUM(json_extract(result, '$.likes')), 0),
                         COALESCE(SUM(json_extract(result, '$.follows')), 0),
-                        COALESCE(SUM((julianday(finished_at) - julianday(started_at)) * 1440), 0)
+                        -- Capped like warmup_days: a run cut off by closing the app is only
+                        -- marked finished at the next start, which would count the whole gap.
+                        COALESCE(SUM(MAX(0, MIN((julianday(finished_at) - julianday(started_at)) * 1440,
+                                                COALESCE(json_extract(payload, '$.minutes'), 10) + 3))), 0)
                  FROM job_runs
                  WHERE serial = ?1 AND action = 'warmup' AND finished_at IS NOT NULL
                    AND json_extract(payload, '$.username') = ?2
@@ -359,6 +416,32 @@ impl Db {
                 },
             )
             .map_err(|e| e.to_string())
+    }
+
+    /// Warm-up minutes for each of the last `days` local days, oldest first, empty days included.
+    /// A run never counts for more than it was asked to last: one cut off by closing the app
+    /// is only marked finished the next time the app opens.
+    pub fn warmup_days(&self, days: u32) -> Result<Vec<DayMinutes>, String> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare(
+                "WITH RECURSIVE d(n) AS (SELECT ?1 - 1 UNION ALL SELECT n - 1 FROM d WHERE n > 0),
+                 runs AS (
+                   SELECT date(started_at, 'localtime') AS day,
+                          MAX(0, MIN((julianday(finished_at) - julianday(started_at)) * 1440,
+                                     COALESCE(json_extract(payload, '$.minutes'), 10) + 3)) AS minutes
+                   FROM job_runs WHERE action = 'warmup' AND finished_at IS NOT NULL
+                     AND COALESCE(error, '') NOT LIKE 'App closed before%'
+                     AND started_at > datetime('now', '-' || (?1 + 1) || ' days'))
+                 SELECT date('now', 'localtime', '-' || n || ' days') AS day,
+                        (SELECT COALESCE(SUM(minutes), 0) FROM runs WHERE runs.day = date('now', 'localtime', '-' || n || ' days'))
+                 FROM d ORDER BY n DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([days.clamp(1, 90)], |r| Ok(DayMinutes { date: r.get(0)?, minutes: r.get::<_, f64>(1)?.round() as u32 }))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<rusqlite::Result<_>>().map_err(|e| e.to_string())
     }
 
     #[cfg(test)]
@@ -428,7 +511,25 @@ impl Db {
     pub fn accounts(&self, serial: Option<&str>) -> rusqlite::Result<Vec<Account>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT id, serial, platform, username, status, note, last_warmup_at
+            "SELECT id, serial, platform, username, status, note, last_warmup_at,
+               (SELECT count(*) FROM alerts l
+                 WHERE l.serial = accounts.serial AND l.platform = accounts.platform AND l.username = accounts.username
+                   AND COALESCE(l.label, l.kind) = 'captcha'
+                   AND julianday(l.created_at) > julianday('now', '-7 days')),
+               (SELECT count(*) FROM job_runs r
+                 WHERE r.serial = accounts.serial AND r.status = 'error'
+                   AND r.started_at > datetime('now', '-7 days')
+                   AND json_extract(r.payload, '$.platform') = accounts.platform
+                   AND json_extract(r.payload, '$.username') = accounts.username
+                   AND r.error NOT LIKE '%App closed before%' AND r.error NOT LIKE '%Worker stopped%'
+                   AND r.error NOT LIKE '%Could not reach worker%' AND r.error NOT LIKE '%engine is not ready%'
+                   AND r.error NOT LIKE '%Unable to connect to%' AND r.error NOT LIKE '%WebDriverError%'
+                   AND r.error NOT LIKE '%Phone on hold%' AND r.error NOT LIKE '%Could not copy the video%'
+                   AND r.error NOT LIKE '%adb: device%' AND r.error NOT LIKE '%was not in the list of connected devices%'
+                   AND NOT EXISTS (SELECT 1 FROM alerts l WHERE l.serial = r.serial
+                     AND l.message != '' AND instr(r.error, l.message) > 0
+                     AND julianday(l.created_at) >= julianday(r.started_at)
+                     AND julianday(l.created_at) <= julianday(COALESCE(r.finished_at, 'now'), '+2 seconds')))
              FROM accounts WHERE ?1 IS NULL OR serial = ?1
              ORDER BY platform, username COLLATE NOCASE",
         )?;
@@ -441,22 +542,25 @@ impl Db {
                 status: r.get(4)?,
                 note: r.get(5)?,
                 last_warmup_at: r.get(6)?,
+                captchas_7d: r.get(7)?,
+                errors_7d: r.get(8)?,
             })
         })?;
         rows.collect()
     }
 
-    pub fn save_account_snapshot(&self, serial: &str, platform: &str, username: &str, followers: i64, following: i64, likes: Option<i64>) -> rusqlite::Result<()> {
-        self.conn().execute("INSERT INTO account_snapshots(account_id, followers, following, likes)
-            SELECT id, ?4, ?5, ?6 FROM accounts WHERE serial = ?1 AND platform = ?2 AND username = ?3",
-            params![serial, platform, username, followers, following, likes])?;
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_account_snapshot(&self, serial: &str, platform: &str, username: &str, followers: i64, following: i64, likes: Option<i64>, posts: Option<i64>) -> rusqlite::Result<()> {
+        self.conn().execute("INSERT INTO account_snapshots(account_id, followers, following, likes, posts)
+            SELECT id, ?4, ?5, ?6, ?7 FROM accounts WHERE serial = ?1 AND platform = ?2 AND username = ?3",
+            params![serial, platform, username, followers, following, likes, posts])?;
         Ok(())
     }
 
     pub fn account_snapshots(&self) -> rusqlite::Result<Vec<AccountSnapshot>> {
         let conn = self.conn();
-        let mut stmt = conn.prepare("SELECT s.account_id, s.captured_at, s.followers, s.following, s.likes FROM account_snapshots s JOIN accounts a ON a.id = s.account_id ORDER BY s.id")?;
-        let rows = stmt.query_map([], |r| Ok(AccountSnapshot { account_id: r.get(0)?, captured_at: r.get(1)?, followers: r.get(2)?, following: r.get(3)?, likes: r.get(4)? }))?;
+        let mut stmt = conn.prepare("SELECT s.account_id, s.captured_at, s.followers, s.following, s.likes, s.posts FROM account_snapshots s JOIN accounts a ON a.id = s.account_id ORDER BY s.id")?;
+        let rows = stmt.query_map([], |r| Ok(AccountSnapshot { account_id: r.get(0)?, captured_at: r.get(1)?, followers: r.get(2)?, following: r.get(3)?, likes: r.get(4)?, posts: r.get(5)? }))?;
         rows.collect()
     }
 
@@ -525,7 +629,7 @@ mod tests {
 
     #[test]
     fn groups_persist_and_apply_only_to_assigned_accounts() {
-        let path = std::env::temp_dir().join(format!("sma-groups-{}.db", std::process::id()));
+        let path = std::env::temp_dir().join(format!("tapfleet-groups-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let db = Db::open(&path).unwrap();
         db.upsert_account("A", "tiktok", "one", AccountEvent::Seen).unwrap();
@@ -593,22 +697,24 @@ mod tests {
         let db = Db::open(Path::new(":memory:")).unwrap();
         db.upsert_account("A", "tiktok", "one", AccountEvent::Seen).unwrap();
         db.upsert_account("B", "tiktok", "two", AccountEvent::Seen).unwrap();
-        db.save_account_snapshot("A", "tiktok", "one", 10, 3, Some(100)).unwrap();
-        db.save_account_snapshot("A", "tiktok", "one", 12, 4, Some(105)).unwrap();
+        db.save_account_snapshot("A", "tiktok", "one", 10, 3, Some(100), None).unwrap();
+        db.save_account_snapshot("A", "tiktok", "one", 12, 4, Some(105), None).unwrap();
+        db.upsert_account("A", "instagram", "one", AccountEvent::Seen).unwrap();
+        db.save_account_snapshot("A", "instagram", "one", 7, 2, None, Some(9)).unwrap();
         let rows = db.account_snapshots().unwrap();
-        let account = db.accounts(Some("A")).unwrap().remove(0);
-        assert_eq!(rows.len(), 2);
+        let account = db.accounts(Some("A")).unwrap().into_iter().find(|a| a.platform == "tiktok").unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!((rows[2].likes, rows[2].posts), (None, Some(9)));
         assert_eq!(rows[0].account_id, account.id);
         assert_eq!(rows[0].followers, 10);
         assert_eq!(rows[1].followers, 12);
         assert_eq!(rows[1].following, 4);
         assert_eq!(rows[1].likes, Some(105));
         assert!(rows[0].captured_at.ends_with('Z'));
-        assert!(db.save_account_snapshot("A", "tiktok", "one", -1, 0, Some(0)).is_err());
-        assert!(db.save_account_snapshot("A", "tiktok", "one", 0, 0, Some(-1)).is_err());
-        db.save_account_snapshot("B", "tiktok", "two", 5, 1, None).unwrap();
-        assert_eq!(db.account_snapshots().unwrap()[2].likes, None);
-        db.delete_account(account.id).unwrap();
+        assert!(db.save_account_snapshot("A", "tiktok", "one", -1, 0, Some(0), None).is_err());
+        assert!(db.save_account_snapshot("A", "instagram", "one", 1, 0, None, Some(-1)).is_err());
+        db.save_account_snapshot("B", "tiktok", "two", 5, 1, None, None).unwrap();
+        for a in db.accounts(Some("A")).unwrap() { db.delete_account(a.id).unwrap(); }
         assert_eq!(db.account_snapshots().unwrap().len(), 1);
         // The last account's id is given out again. Its history must not be.
         let two = db.accounts(Some("B")).unwrap().remove(0);
@@ -618,8 +724,75 @@ mod tests {
     }
 
     #[test]
+    fn counts_warmup_minutes_per_day() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let run = |minutes: i64, error: Option<&str>| {
+            let id = db.start_run("A", "warmup", r#"{"username":"ana","minutes":10}"#).unwrap();
+            db.finish_run(id, &error.map_or(Ok("{}".into()), |e| Err(e.into()))).unwrap();
+            db.backdate_run_start(id, minutes).unwrap();
+            id
+        };
+        run(0, None);
+        // Finished late: capped. Cut off by closing the app: unknown, so not counted.
+        let late = run(0, None);
+        db.conn().execute("UPDATE job_runs SET finished_at = datetime('now', '+20 hours') WHERE id = ?1", [late]).unwrap();
+        let cut = run(0, Some("App closed before the job finished"));
+        db.conn().execute("UPDATE job_runs SET finished_at = datetime('now', '+20 hours') WHERE id = ?1", [cut]).unwrap();
+        let old = run(0, None);
+        db.conn().execute("UPDATE job_runs SET started_at = datetime('now', '-3 days'), finished_at = datetime('now', '-3 days', '+5 minutes') WHERE id = ?1", [old]).unwrap();
+        let days = db.warmup_days(7).unwrap();
+        assert_eq!(days.len(), 7);
+        assert_eq!(days.iter().map(|d| d.minutes).collect::<Vec<_>>(), vec![0, 0, 0, 5, 0, 0, 13]);
+        assert!(days.windows(2).all(|w| w[0].date < w[1].date));
+    }
+
+    #[test]
+    fn caps_daily_usage_for_runs_cut_off_by_closing_the_app() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let id = db.start_run("A", "warmup", r#"{"username":"ana","minutes":10}"#).unwrap();
+        db.finish_run(id, &Err("App closed before the job finished".into())).unwrap();
+        // Started at local noon, marked finished 6 hours later when the app reopened.
+        db.conn()
+            .execute(
+                "UPDATE job_runs SET started_at = datetime(date('now', 'localtime') || ' 12:00', 'utc'),
+                                     finished_at = datetime(date('now', 'localtime') || ' 18:00', 'utc') WHERE id = ?1",
+                [id],
+            )
+            .unwrap();
+        assert_eq!(db.usage_today("A", "tiktok", "ana").unwrap().minutes, 13);
+    }
+
+    #[test]
+    fn counts_captchas_and_failures_per_account() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        db.upsert_account("A", "tiktok", "ana", AccountEvent::Seen).unwrap();
+        db.upsert_account("A", "tiktok", "bob", AccountEvent::Seen).unwrap();
+        let fail = |error: &str| {
+            let id = db.start_run("A", "warmup", r#"{"platform":"tiktok","username":"ana"}"#).unwrap();
+            db.finish_run(id, &Err(error.into())).unwrap();
+        };
+        let alert = |kind: &str, message: &str| {
+            db.add_alert(&serde_json::json!({ "serial": "A", "platform": "tiktok", "username": "ana", "kind": kind, "message": message })).unwrap()
+        };
+        fail("@ana is not logged in");
+        fail("App closed before the job finished");
+        fail("Unable to connect to 127.0.0.1");
+        alert("captcha", "Looks like a captcha");
+        fail("Looks like a captcha");
+        let wrong = alert("captcha", "other");
+        db.label_alert(wrong, "false_alarm").unwrap();
+        let relabelled = alert("unknown", "odd");
+        db.label_alert(relabelled, "captcha").unwrap();
+        let old = alert("captcha", "old");
+        db.conn().execute("UPDATE alerts SET created_at = datetime('now', '-8 days') WHERE id = ?1", [old]).unwrap();
+        let a = db.accounts(None).unwrap();
+        assert_eq!((a[0].captchas_7d, a[0].errors_7d), (2, 1));
+        assert_eq!((a[1].captchas_7d, a[1].errors_7d), (0, 0));
+    }
+
+    #[test]
     fn lists_accounts_for_one_phone_or_all() {
-        let path = std::env::temp_dir().join(format!("sma-test-{}.db", std::process::id()));
+        let path = std::env::temp_dir().join(format!("tapfleet-test-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let db = Db::open(&path).unwrap();
         db.upsert_account("A", "tiktok", "one", AccountEvent::Seen).unwrap();
