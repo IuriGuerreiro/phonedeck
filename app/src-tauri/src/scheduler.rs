@@ -361,7 +361,8 @@ fn due_now(db: &Db) -> Result<Vec<(Schedule, String)>, String> {
 struct Runs {
     /// Run ids the user asked to stop.
     cancelled: HashSet<i64>,
-    /// Phones running a scheduled warm-up right now, as (run id, serial).
+    /// Phones running a scheduled warm-up or post right now, as (run id, serial).
+    /// Posts use negative ids (see `post_schedule.rs`).
     active: HashSet<(i64, String)>,
 }
 
@@ -369,7 +370,7 @@ struct Runs {
 pub struct Scheduler(Mutex<Runs>);
 
 #[derive(Debug, PartialEq)]
-enum Begin {
+pub(crate) enum Begin {
     Go,
     Stopped,
     Busy,
@@ -385,7 +386,7 @@ impl Scheduler {
     }
 
     /// Marks the phone as used by this run, unless the run was stopped or another run has it.
-    fn begin(&self, run: i64, serial: &str) -> Begin {
+    pub(crate) fn begin(&self, run: i64, serial: &str) -> Begin {
         let mut r = self.runs();
         if r.cancelled.contains(&run) {
             Begin::Stopped
@@ -397,7 +398,7 @@ impl Scheduler {
         }
     }
 
-    fn end(&self, run: i64, serial: &str) {
+    pub(crate) fn end(&self, run: i64, serial: &str) {
         self.runs().active.remove(&(run, serial.to_string()));
     }
 

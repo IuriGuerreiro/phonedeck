@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { platformInfo, platformLabel } from "@/data/platforms";
+import { ScheduledPosts } from "./ScheduledPosts";
 
 const LABELS: Record<PostStatus, string> = {
   uploading: "Uploading video", draft: "Draft", preparing: "Preparing on phone", ready: "Ready to publish",
@@ -81,6 +82,7 @@ export default function PostingPage() {
         <Button variant="outline" disabled={busy || !file || !caption.trim() || accountId === null} onClick={() => saveDraft(false)}>Save draft</Button>
       </div>
     </CardContent></Card>
+    <ScheduledPosts />
     <div className="flex items-center justify-between"><h2 className="font-medium">Your posts</h2><Button size="sm" variant="ghost" disabled={busy} onClick={() => action(load, "Posts refreshed")}>Refresh</Button></div>
     {!posts.length && <p className="text-sm text-muted-foreground">No drafts yet.</p>}
     {posts.map((post) => <Card key={post.id}><CardContent className="flex flex-col gap-3">

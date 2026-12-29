@@ -1,6 +1,8 @@
 mod selling;
 mod platforms;
 mod posting;
+mod post_schedule;
+mod mcp;
 mod rename;
 mod video_analytics;
 mod adb;
@@ -340,6 +342,8 @@ pub fn run() {
             app.manage(web);
             app.manage(scheduler::Scheduler::default());
             scheduler::start(app.handle());
+            post_schedule::start(app.handle());
+            app.manage(mcp::start(app.handle(), &data_dir));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -385,6 +389,12 @@ pub fn run() {
             posting::prepare_post,
             posting::publish_post,
             posting::post_now,
+            post_schedule::list_scheduled_posts,
+            post_schedule::approve_scheduled_post,
+            post_schedule::cancel_scheduled_post,
+            post_schedule::dismiss_scheduled_post,
+            mcp::mcp_info,
+            mcp::set_mcp,
             delete_account,
             recent_runs,
             setup::setup_status,
@@ -404,6 +414,7 @@ pub fn run() {
         .run(|app, event| {
             if let RunEvent::Exit = event {
                 app.state::<Worker>().stop();
+                app.state::<mcp::Mcp>().stop();
                 app.state::<viewer::Viewers>().close_all();
             }
         });
