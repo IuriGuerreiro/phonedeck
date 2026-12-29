@@ -189,6 +189,14 @@ const MIGRATIONS: &[&str] = &[r#"
     ALTER TABLE sale_listings ADD COLUMN error TEXT;
     ALTER TABLE sale_listings ADD COLUMN operation TEXT;
     ALTER TABLE sale_items ADD COLUMN photo_bytes INTEGER NOT NULL DEFAULT 0;
+"#, r#"
+    CREATE TABLE post_schedules (
+        post_id  INTEGER PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE,
+        run_at   INTEGER NOT NULL,            -- seconds since the Unix epoch
+        approved INTEGER NOT NULL,
+        status   TEXT NOT NULL CHECK(status IN ('scheduled', 'posting', 'posted', 'failed', 'missed', 'cancelled')),
+        note     TEXT
+    );
 "#];
 
 #[derive(Serialize)]
@@ -264,6 +272,7 @@ impl Db {
         )?;
         conn.execute("UPDATE posts SET status = 'failed', error = 'App closed during preparation. Prepare this draft again.' WHERE status IN ('preparing', 'ready')", [])?;
         conn.execute("UPDATE posts SET status = 'uncertain', error = 'App closed while publishing. Check the app on the phone before posting again.' WHERE status = 'publishing'", [])?;
+        conn.execute("UPDATE post_schedules SET status = 'failed', note = 'App closed while publishing. Check the app on the phone before posting again.' WHERE status = 'posting'", [])?;
         conn.execute("UPDATE sale_listings SET status='failed', error='App closed during preparation. Prepare again.' WHERE status IN ('preparing','ready')", [])?;
         conn.execute("UPDATE sale_listings SET status='uncertain', error='App closed during a remote change. Check Wallapop before retrying.' WHERE status='publishing'", [])?;
         Ok(Self(Mutex::new(conn)))

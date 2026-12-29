@@ -5,6 +5,7 @@ Desktop app (Tauri + React + shadcn/ui + SQLite) that drives Android phones over
 ```
 app/            Tauri desktop app (React UI in src/, Rust in src-tauri/)
 worker/         Node worker: starts Appium, runs phone jobs (WebdriverIO)
+mcp/            MCP server: lets AI assistants see stats and schedule posts
 ```
 
 UI layout (`app/src`): one folder per sidebar page in `features/`, registered in
@@ -38,6 +39,9 @@ Phone: enable USB debugging. On Xiaomi also enable **Install via USB** and
 The Devices page and Control room show each phone's live screen (scrcpy, installed from Setup):
 click and drag to tap and swipe, scroll to scroll, type to send text, Esc or right-click for Back.
 In dev builds the web page serves `app/dist`, so run `npm --prefix app run build` after UI changes.
+
+**AI assistants:** Claude, Codex and others can list accounts, read statistics and schedule posts.
+Off by default; public posts wait for your approval. See [mcp/README.md](mcp/README.md).
 
 Logs: `~/.local/share/app.tapfleet.desktop/logs/appium.log`. Database: `~/.local/share/app.tapfleet.desktop/tapfleet.db`.
 Installs from before the rename (`com.sma.desktop`, `sma.db`) move over on first start.
