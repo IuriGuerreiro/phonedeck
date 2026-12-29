@@ -7,7 +7,7 @@ import { api, type ScheduledPost } from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { platformLabel } from "@/data/platforms";
+import { accountName, platformLabel } from "@/data/platforms";
 
 const LABELS: Record<ScheduledPost["status"], string> = {
   scheduled: "Scheduled", posting: "Posting", posted: "Posted", failed: "Not posted", missed: "Missed", cancelled: "Cancelled",
@@ -48,7 +48,7 @@ export function ScheduledPosts() {
             <div key={p.postId} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0">
               <div className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="font-medium">{new Date(p.runAt * 1000).toLocaleString()}</span>
-                <span>@{p.username}</span>
+                <span>{accountName(p)}</span>
                 <span className="text-xs text-muted-foreground">
                   {platformLabel(p.platform)} · {p.visibility === "private" ? "Only you" : "Everyone"} · {p.name}
                 </span>

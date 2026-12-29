@@ -323,8 +323,8 @@ pub(crate) async fn dispatch(app: &AppHandle, name: &str, a: Value) -> Result<Re
             to_json(blocking(app, move |x| crate::set_safety(x.state(), safety)).await?)
         }
         "usage_today" => {
-            let (serial, username): (String, String) = (arg(&a, "serial")?, arg(&a, "username")?);
-            to_json(blocking(app, move |x| crate::usage_today(x.state(), serial, username)).await?)
+            let (serial, platform, username): (String, String, String) = (arg(&a, "serial")?, arg(&a, "platform")?, arg(&a, "username")?);
+            to_json(blocking(app, move |x| crate::usage_today(x.state(), serial, platform, username)).await?)
         }
         "warmup_days" => {
             let days: Option<u32> = arg(&a, "days")?;

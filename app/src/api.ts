@@ -25,7 +25,7 @@ export type JobRun = {
 };
 
 /** Platforms with account automation. Same list as platforms.rs and worker/src/platforms. */
-export type PlatformId = "tiktok" | "instagram";
+export type PlatformId = "tiktok" | "instagram" | "facebook";
 
 export type Group = { id: number; name: string; keywords: string[]; accountIds: number[] };
 
@@ -134,6 +134,7 @@ export type LiveJob = {
   serial: string;
   runId: number;
   action: string;
+  platform: PlatformId | null;
   username: string | null;
   /** ms since epoch */
   startedAt: number;
@@ -206,6 +207,8 @@ export type UpcomingRun = { scheduleId: number; name: string; date: string; at: 
 
 export type ScheduleRunResult = {
   account: string;
+  /** Missing in runs from before Facebook. */
+  platform?: PlatformId | null;
   serial: string;
   result: "ok" | "skipped" | "error";
   note: string;
@@ -279,7 +282,7 @@ export const api = {
   setSafety: (safety: SafetyLimits) => invoke<SafetyLimits>("set_safety", { safety }),
   /** Minutes per local day ("YYYY-MM-DD"), oldest first. */
   warmupDays: (days: number) => invoke<{ date: string; minutes: number }[]>("warmup_days", { days }),
-  usageToday: (serial: string, username: string) => invoke<Usage>("usage_today", { serial, username }),
+  usageToday: (serial: string, platform: PlatformId, username: string) => invoke<Usage>("usage_today", { serial, platform, username }),
   webInfo: () => invoke<WebInfo>("web_info"),
   liveJobs: () => invoke<LiveJob[]>("live_jobs"),
   recentRuns: (limit = 50) => invoke<JobRun[]>("recent_runs", { limit }),

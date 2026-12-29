@@ -7,7 +7,7 @@ import { accountStats, topVideos } from "./stats.ts";
 import { local, timeZone } from "./time.ts";
 import type { Account, AccountSnapshot, Alert, Device, JobRun, LiveJob, Post, ScheduledPost, Settings, VideoReading, WorkerStatus } from "./types.ts";
 
-const INSTRUCTIONS = `Tapfleet posts videos to TikTok and Instagram accounts through Android phones connected to this PC.
+const INSTRUCTIONS = `Tapfleet posts videos to TikTok, Instagram and Facebook accounts through Android phones connected to this PC.
 
 To schedule a post: find the account with list_accounts, save the video with create_draft (or pick one from list_posts), then call schedule_post.
 Before scheduling, confirm the account, caption, visibility and time with the user, unless they already gave all four.

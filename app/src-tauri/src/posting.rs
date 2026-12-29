@@ -243,6 +243,15 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn a_post_keeps_the_platform_of_its_account() {
+        let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+        account(&db);
+        db.upsert_account("phone", "facebook", "Ana Silva", AccountEvent::Seen).unwrap();
+        let facebook = db.accounts(None).unwrap().into_iter().find(|a| a.platform == "facebook").unwrap().id;
+        let id = draft(&db, facebook);
+        assert_eq!(db.post(id).unwrap().platform, "facebook");
+    }
+    #[test]
     fn imports_a_local_video_and_leaves_nothing_behind_when_it_is_not_one() {
         let db = Db::open(Path::new(":memory:")).unwrap();
         let aid = account(&db);

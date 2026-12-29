@@ -1,10 +1,12 @@
-// Posting helpers shared by every platform.
+// Phone steps every platform shares, mostly for posting.
 import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { promisify } from "node:util";
 import type { Browser } from "../devices.ts";
 
 const run = promisify(execFile);
+export const adbShell = async (serial: string, ...args: string[]) =>
+  (await run("adb", ["-s", serial, "shell", ...args], { timeout: 10_000 })).stdout.trim();
 
 /** Where a draft's video sits on the phone while it is posted. */
 export const remoteVideo = (postId: number) => `/sdcard/Download/tapfleet-${postId}.mp4`;
@@ -40,4 +42,20 @@ export function sameCaption(shown: string, wanted: string): boolean {
   if (a === b) return true;
   const cut = a.replace(/\s*(…|\.{3})\s*(more|mais|más|ver mais)?$/i, "");
   return cut !== a && cut.length >= 20 && b.startsWith(cut);
+}
+
+/** Run `fn` with the phone's screen locked upright, then put its rotation settings back. */
+export async function upright<T>(serial: string, fn: () => Promise<T>): Promise<T> {
+  const auto = await adbShell(serial, "settings", "get", "system", "accelerometer_rotation");
+  const was = await adbShell(serial, "settings", "get", "system", "user_rotation");
+  try {
+    await adbShell(serial, "settings", "put", "system", "accelerometer_rotation", "0");
+    await adbShell(serial, "settings", "put", "system", "user_rotation", "0");
+    return await fn();
+  } finally {
+    for (const [key, value] of [["user_rotation", was], ["accelerometer_rotation", auto]]) {
+      const undo = /^\d$/.test(value) ? ["put", "system", key, value] : ["delete", "system", key];
+      await adbShell(serial, "settings", ...undo).catch((err) => process.stderr.write(`Could not restore ${key} on ${serial}: ${err}\n`));
+    }
+  }
 }

@@ -8,9 +8,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { accountsApi, type Account } from "@/data/accounts";
+import { PLATFORMS, accountName, platformLabel } from "@/data/platforms";
 import { deviceLabel, devicesApi, isReady, type Device } from "@/data/devices";
 import { useGroups } from "@/data/groups";
-import { PLATFORMS, platformLabel } from "@/data/platforms";
 import type { PlatformId } from "@/api";
 import { timeAgo } from "@/lib/time";
 import { useSettings } from "@/settings/SettingsContext";
@@ -66,7 +66,7 @@ function AccountList() {
     const targets = visible.filter(canWarm);
     for (const [i, a] of targets.entries()) {
       if (stopAll.current) break;
-      await job.run(`Warm-up ${i + 1}/${targets.length}: @${a.username}`, a.serial, () =>
+      await job.run(`Warm-up ${i + 1}/${targets.length}: ${accountName(a)}`, a.serial, () =>
         accountsApi.warmUp(a, warmup),
       );
     }
@@ -153,7 +153,7 @@ function AccountList() {
 
         {visible.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            {accounts.length ? "No accounts match these filters." : "No accounts yet. Log in to TikTok or Instagram on a phone, then use Sync."}
+            {accounts.length ? "No accounts match these filters." : "No accounts yet. Log in to TikTok, Instagram or Facebook on a phone, then use Sync."}
           </p>
         ) : (
           <Table>
@@ -177,7 +177,7 @@ function AccountList() {
                   <TableRow key={a.id}>
                     <TableCell className="font-medium">
                       <a href={`#accounts/${a.id}`} className="underline-offset-4 hover:underline">
-                        @{a.username}
+                        {accountName(a)}
                       </a>
                     </TableCell>
                     <TableCell>{platformLabel(a.platform)}</TableCell>
@@ -210,7 +210,7 @@ function AccountList() {
                           variant="ghost"
                           size="sm"
                           disabled={!canAct}
-                          onClick={() => job.run(`Switching to @${a.username}`, a.serial, () => accountsApi.switchTo(a))}
+                          onClick={() => job.run(`Switching to ${accountName(a)}`, a.serial, () => accountsApi.switchTo(a))}
                         >
                           <ArrowLeftRight /> Switch
                         </Button>
@@ -219,7 +219,7 @@ function AccountList() {
                           size="sm"
                           disabled={!canAct}
                           onClick={() =>
-                            job.run(`Warm-up: @${a.username}`, a.serial, () => accountsApi.warmUp(a, warmup))
+                            job.run(`Warm-up: ${accountName(a)}`, a.serial, () => accountsApi.warmUp(a, warmup))
                           }
                         >
                           <Flame /> Warm up
