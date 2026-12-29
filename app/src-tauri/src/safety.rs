@@ -102,12 +102,13 @@ pub fn apply(db: &Db, serial: &str, job: &mut Map<String, Value>) -> Result<(), 
         ));
     }
 
+    let platform = job.get("platform").and_then(Value::as_str).unwrap_or("tiktok");
     // "Warm up current" has no username: today's use can't be counted, so it gets the full day.
     let used = match job.get("username").and_then(Value::as_str) {
-        Some(u) => db.usage_today(serial, u)?,
+        Some(u) => db.usage_today(serial, platform, u)?,
         None => Usage::default(),
     };
-    let who = job.get("username").and_then(Value::as_str).map(|u| format!("@{u}")).unwrap_or("This account".into());
+    let who = job.get("username").and_then(Value::as_str).map(|u| crate::platforms::account_name(platform, u)).unwrap_or("This account".into());
     let minutes_left = s.max_minutes_per_day.saturating_sub(used.minutes);
     if minutes_left == 0 {
         return Err(format!("{who} reached today's warm-up limit ({} min).", s.max_minutes_per_day));
@@ -175,9 +176,11 @@ mod tests {
             db.finish_run(id, &Ok(result)).unwrap();
             db.backdate_run_start(id, 10).unwrap();
         }
-        assert_eq!(db.usage_today("A", "ana").unwrap(), Usage { likes: 15, follows: 1, minutes: 20 });
+        assert_eq!(db.usage_today("A", "tiktok", "ana").unwrap(), Usage { likes: 15, follows: 1, minutes: 20 });
         // Another account on the same phone is separate.
-        assert_eq!(db.usage_today("A", "bob").unwrap(), Usage::default());
+        assert_eq!(db.usage_today("A", "tiktok", "bob").unwrap(), Usage::default());
+        // So is the same name on another platform.
+        assert_eq!(db.usage_today("A", "facebook", "ana").unwrap(), Usage::default());
 
         let mut job = serde_json::from_str::<Map<String, Value>>(r#"{"action":"warmup","username":"ana","minutes":25}"#).unwrap();
         apply(&db, "A", &mut job).unwrap();

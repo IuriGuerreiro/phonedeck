@@ -161,6 +161,20 @@ const MIGRATIONS: &[&str] = &[r#"
     DROP TABLE account_snapshots;
     ALTER TABLE account_snapshots_new RENAME TO account_snapshots;
     CREATE INDEX account_snapshots_account ON account_snapshots(account_id, id);
+"#, r#"
+    -- Snapshots now go with their account. Left behind, they showed up under the next account that got the same id.
+    CREATE TABLE account_snapshots_new (
+        id INTEGER PRIMARY KEY,
+        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        captured_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        followers INTEGER NOT NULL CHECK(followers >= 0),
+        following INTEGER NOT NULL CHECK(following >= 0),
+        likes INTEGER CHECK(likes >= 0)
+    );
+    INSERT INTO account_snapshots_new SELECT id, account_id, captured_at, followers, following, likes FROM account_snapshots WHERE account_id IN (SELECT id FROM accounts);
+    DROP TABLE account_snapshots;
+    ALTER TABLE account_snapshots_new RENAME TO account_snapshots;
+    CREATE INDEX account_snapshots_account ON account_snapshots(account_id, id);
 "#];
 
 #[derive(Serialize)]
@@ -324,7 +338,7 @@ impl Db {
     }
 
     /// Likes, follows and minutes from this account's finished warm-ups today (local day).
-    pub fn usage_today(&self, serial: &str, username: &str) -> Result<crate::safety::Usage, String> {
+    pub fn usage_today(&self, serial: &str, platform: &str, username: &str) -> Result<crate::safety::Usage, String> {
         self.conn()
             .query_row(
                 "SELECT COALESCE(SUM(json_extract(result, '$.likes')), 0),
@@ -333,8 +347,9 @@ impl Db {
                  FROM job_runs
                  WHERE serial = ?1 AND action = 'warmup' AND finished_at IS NOT NULL
                    AND json_extract(payload, '$.username') = ?2
+                   AND COALESCE(json_extract(payload, '$.platform'), 'tiktok') = ?3
                    AND date(started_at, 'localtime') = date('now', 'localtime')",
-                params![serial, username],
+                params![serial, username, platform],
                 |r| {
                     Ok(crate::safety::Usage {
                         likes: r.get::<_, i64>(0)?.max(0) as u32,
@@ -558,13 +573,17 @@ mod tests {
         for sql in &MIGRATIONS[..3] { conn.execute_batch(sql).unwrap(); }
         conn.pragma_update(None, "user_version", 3).unwrap();
         conn.execute("INSERT INTO accounts(serial, platform, username) VALUES ('A','tiktok','existing')", []).unwrap();
-        conn.execute("INSERT INTO account_snapshots(account_id, followers, following, likes) VALUES (1, 10, 3, 100)", []).unwrap();
+        conn.execute("INSERT INTO account_snapshots(account_id, followers, following, likes) VALUES (1, 10, 3, 100), (99, 1, 1, 1)", []).unwrap();
         migrate(&mut conn).unwrap();
         migrate(&mut conn).unwrap();
         let count: i64 = conn.query_row("SELECT count(*) FROM accounts", [], |r| r.get(0)).unwrap();
         assert_eq!(count, 1);
         let likes: i64 = conn.query_row("SELECT likes FROM account_snapshots WHERE account_id = 1 AND followers = 10", [], |r| r.get(0)).unwrap();
         assert_eq!(likes, 100);
+        conn.execute("INSERT INTO account_snapshots(account_id, followers, following, likes) VALUES (1, 11, 3, NULL)", []).unwrap();
+        // The one without an account is gone.
+        let count: i64 = conn.query_row("SELECT count(*) FROM account_snapshots", [], |r| r.get(0)).unwrap();
+        assert_eq!(count, 2);
         let count: i64 = conn.query_row("SELECT count(*) FROM account_groups", [], |r| r.get(0)).unwrap();
         assert_eq!(count, 0);
     }
@@ -591,6 +610,11 @@ mod tests {
         assert_eq!(db.account_snapshots().unwrap()[2].likes, None);
         db.delete_account(account.id).unwrap();
         assert_eq!(db.account_snapshots().unwrap().len(), 1);
+        // The last account's id is given out again. Its history must not be.
+        let two = db.accounts(Some("B")).unwrap().remove(0);
+        db.delete_account(two.id).unwrap();
+        db.upsert_account("B", "facebook", "three", AccountEvent::Seen).unwrap();
+        assert!(db.account_snapshots().unwrap().is_empty());
     }
 
     #[test]

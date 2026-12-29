@@ -104,6 +104,7 @@ export type LiveJob = {
   serial: string;
   runId: number;
   action: string;
+  platform: PlatformId | null;
   username: string | null;
   /** ms since epoch */
   startedAt: number;
@@ -146,6 +147,7 @@ export type Alert = {
   /** What the user said it was. */
   label: AlertLabel | null;
   serial: string;
+  platform: PlatformId | null;
   username: string | null;
   accountId: number | null;
   action: string;
@@ -175,6 +177,8 @@ export type UpcomingRun = { scheduleId: number; name: string; date: string; at: 
 
 export type ScheduleRunResult = {
   account: string;
+  /** Missing in runs from before Facebook. */
+  platform?: PlatformId | null;
   serial: string;
   result: "ok" | "skipped" | "error";
   note: string;
@@ -239,7 +243,7 @@ export const api = {
   setWarmup: (value: unknown) => invoke<void>("set_warmup", { value }),
   getSafety: () => invoke<SafetyLimits>("get_safety"),
   setSafety: (safety: SafetyLimits) => invoke<SafetyLimits>("set_safety", { safety }),
-  usageToday: (serial: string, username: string) => invoke<Usage>("usage_today", { serial, username }),
+  usageToday: (serial: string, platform: PlatformId, username: string) => invoke<Usage>("usage_today", { serial, platform, username }),
   webInfo: () => invoke<WebInfo>("web_info"),
   liveJobs: () => invoke<LiveJob[]>("live_jobs"),
   recentRuns: (limit = 50) => invoke<JobRun[]>("recent_runs", { limit }),

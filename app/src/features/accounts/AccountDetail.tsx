@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { accountsApi, type Account } from "@/data/accounts";
 import { deviceLabel, devicesApi, isReady, type Device } from "@/data/devices";
-import { api, type Usage } from "@/api";
+import { api, type PlatformId, type Usage } from "@/api";
 import { accountName, platformLabel } from "@/data/platforms";
 import { useSafety } from "@/settings/safety/store";
 import { useGroups } from "@/data/groups";
@@ -142,7 +142,7 @@ export function AccountDetail({ id }: { id: number }) {
             <p className="text-sm text-muted-foreground">
               Last warm-up: {account.lastWarmupAt ? timeAgo(account.lastWarmupAt) : "never"}
             </p>
-            <TodayUsage serial={account.serial} username={account.username} refresh={job.running?.label ?? ""} />
+            <TodayUsage serial={account.serial} platform={account.platform} username={account.username} refresh={job.running?.label ?? ""} />
             <div className="flex flex-wrap gap-2">
               <Button
                 disabled={!canAct || savingGroup}
@@ -180,14 +180,14 @@ export function AccountDetail({ id }: { id: number }) {
 }
 
 /** "Today: 12/45 min · 8/60 likes · 1/10 follows", against Settings → Safety. */
-function TodayUsage({ serial, username, refresh }: { serial: string; username: string; refresh: string }) {
+function TodayUsage({ serial, platform, username, refresh }: { serial: string; platform: PlatformId; username: string; refresh: string }) {
   const limits = useSafety();
   const { openSettings } = useSettings();
   const [used, setUsed] = useState<Usage | null>(null);
 
   useEffect(() => {
-    api.usageToday(serial, username).then(setUsed, () => setUsed(null));
-  }, [serial, username, refresh]);
+    api.usageToday(serial, platform, username).then(setUsed, () => setUsed(null));
+  }, [serial, platform, username, refresh]);
 
   if (!used) return null;
   const part = (n: number, max: number, unit: string) => (

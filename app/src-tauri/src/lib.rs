@@ -115,7 +115,7 @@ pub(crate) async fn execute_job(app: &AppHandle, serial: String, job: Value) -> 
     let job = Value::Object(job);
 
     let run_id = db.start_run(&serial, &action, &job.to_string()).map_err(err)?;
-    live.start(&serial, run_id, &action, job["username"].as_str());
+    live.start(&serial, run_id, &action, job["platform"].as_str(), job["username"].as_str());
     let reply = worker.run(job.clone(), job_timeout(&job)).await;
     live.finish(&serial, run_id);
     let reply = if action == "video_analytics" {
@@ -210,8 +210,8 @@ fn set_safety(db: State<'_, Db>, safety: safety::Safety) -> CmdResult<safety::Sa
 
 /// Today's warm-up use for one account, for showing "12 / 45 min".
 #[tauri::command(async)]
-fn usage_today(db: State<'_, Db>, serial: String, username: String) -> CmdResult<safety::Usage> {
-    db.usage_today(&serial, &username)
+fn usage_today(db: State<'_, Db>, serial: String, platform: String, username: String) -> CmdResult<safety::Usage> {
+    db.usage_today(&serial, &platform, &username)
 }
 
 #[tauri::command(async)]

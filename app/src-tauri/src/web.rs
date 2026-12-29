@@ -290,8 +290,8 @@ async fn dispatch(app: &AppHandle, name: &str, a: Value) -> Result<Reply, String
             to_json(blocking(app, move |x| crate::set_safety(x.state(), safety)).await?)
         }
         "usage_today" => {
-            let (serial, username): (String, String) = (arg(&a, "serial")?, arg(&a, "username")?);
-            to_json(blocking(app, move |x| crate::usage_today(x.state(), serial, username)).await?)
+            let (serial, platform, username): (String, String, String) = (arg(&a, "serial")?, arg(&a, "platform")?, arg(&a, "username")?);
+            to_json(blocking(app, move |x| crate::usage_today(x.state(), serial, platform, username)).await?)
         }
         "list_alerts" => to_json(blocking(app, |x| crate::alerts::list_alerts(x.state())).await?),
         "resolve_alert" => {

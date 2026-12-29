@@ -1,5 +1,5 @@
 // Every platform the worker can drive. Add one here and it shows up across the app.
-import type { Account, PlatformId } from "@/api";
+import type { PlatformId } from "@/api";
 
 type PlatformInfo = {
   id: PlatformId;
@@ -15,5 +15,5 @@ export const PLATFORMS: PlatformInfo[] = [
 
 const info = (id: PlatformId) => PLATFORMS.find((p) => p.id === id);
 export const platformLabel = (id: PlatformId) => info(id)?.label ?? id;
-/** "@ana" on TikTok, "Ana Silva" on Facebook. */
-export const accountName = (a: Pick<Account, "platform" | "username">) => (info(a.platform)?.handles === false ? a.username : `@${a.username}`);
+/** "@ana" on TikTok, "Ana Silva" on Facebook. Records from before Facebook have no platform: those are TikTok's. */
+export const accountName = (a: { platform?: PlatformId | null; username: string }) => (info(a.platform ?? "tiktok")?.handles === false ? a.username : `@${a.username}`);

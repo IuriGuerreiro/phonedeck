@@ -5,6 +5,11 @@ pub fn supported(platform: &str) -> bool {
     matches!(platform, "tiktok" | "facebook")
 }
 
+/// "@ana" on TikTok, "Ana Silva" on Facebook.
+pub fn account_name(platform: &str, username: &str) -> String {
+    if platform == "facebook" { username.to_string() } else { format!("@{username}") }
+}
+
 /// Whether `url` is the permanent address of this account's video `id`.
 pub fn is_video_url(platform: &str, url: &Url, username: &str, id: &str) -> bool {
     if url.scheme() != "https" { return false; }
