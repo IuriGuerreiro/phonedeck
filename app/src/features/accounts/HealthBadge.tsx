@@ -5,9 +5,9 @@ import type { Health } from "./health";
 
 // Status colors, always paired with an icon and a word so color isn't the only cue.
 const LEVEL = {
-  good: { label: "Good", icon: CircleCheck, color: "text-[#0ca30c]" },
-  fair: { label: "Fair", icon: TriangleAlert, color: "text-[#d9900a]" },
-  poor: { label: "Poor", icon: CircleAlert, color: "text-[#d03b3b]" },
+  good: { label: "Good", icon: CircleCheck, color: "text-success" },
+  fair: { label: "Fair", icon: TriangleAlert, color: "text-warning" },
+  poor: { label: "Poor", icon: CircleAlert, color: "text-destructive" },
 } as const;
 
 export function HealthBadge({ health, className }: { health: Health; className?: string }) {

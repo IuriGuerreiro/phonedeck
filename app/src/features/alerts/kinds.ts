@@ -4,11 +4,11 @@ import type { Alert, AlertKind } from "@/api";
 import { accountName, platformLabel } from "@/data/platforms";
 
 export const ALERT_KIND: Record<AlertKind, { label: string; icon: typeof CircleHelp; color: string }> = {
-  captcha: { label: "Captcha", icon: ShieldAlert, color: "text-[#d9900a]" },
-  logged_out: { label: "Logged out", icon: UserX, color: "text-[#d03b3b]" },
-  account_warning: { label: "Account warning", icon: TriangleAlert, color: "text-[#d03b3b]" },
-  popup: { label: "Popup", icon: MessageSquareX, color: "text-[#d9900a]" },
-  unknown: { label: "Unknown screen", icon: CircleHelp, color: "text-[#d9900a]" },
+  captcha: { label: "Captcha", icon: ShieldAlert, color: "text-warning" },
+  logged_out: { label: "Logged out", icon: UserX, color: "text-destructive" },
+  account_warning: { label: "Account warning", icon: TriangleAlert, color: "text-destructive" },
+  popup: { label: "Popup", icon: MessageSquareX, color: "text-warning" },
+  unknown: { label: "Unknown screen", icon: CircleHelp, color: "text-warning" },
 };
 
 export const alertTitle = (a: Alert) =>

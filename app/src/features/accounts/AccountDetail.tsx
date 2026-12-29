@@ -1,14 +1,14 @@
 // One account: health, status and actions.
 
-import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, ArrowLeftRight, Flame, Smartphone, Square } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowLeft, ArrowLeftRight, Flame, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { accountsApi, type Account } from "@/data/accounts";
+import { accountsApi } from "@/data/accounts";
 import { accountName, platformLabel } from "@/data/platforms";
-import { deviceLabel, devicesApi, isReady, type Device } from "@/data/devices";
+import { deviceLabel, isReady } from "@/data/devices";
 import { api, type PlatformId, type Usage } from "@/api";
 import { useSafety } from "@/settings/safety/store";
 import { useGroups } from "@/data/groups";
@@ -17,32 +17,17 @@ import { timeAgo } from "@/lib/time";
 import { toOptions, useWarmupSettings } from "@/settings/warmup/store";
 import { accountHealth } from "./health";
 import { HealthBadge } from "./HealthBadge";
-import { useJobRunner } from "./useJobRunner";
+import { useFleet } from "@/data/Fleet";
+import { HoldNotice } from "../devices/PhoneStatus";
 
 export function AccountDetail({ id }: { id: number }) {
-  const [account, setAccount] = useState<Account | null | undefined>(undefined);
-  const [device, setDevice] = useState<Device | null>(null);
+  const { accounts, devices, jobs, reserved, holdFor, loading, run, checking, error } = useFleet();
+  const account = accounts.find((a) => a.id === id);
+  const device = devices.find((d) => d.serial === account?.serial);
   const { groups, error: groupsError, reload: reloadGroups } = useGroups();
   const { openSettings } = useSettings();
   const [savingGroup, setSavingGroup] = useState(false);
   const warmup = toOptions(useWarmupSettings());
-
-  const load = useCallback(async () => {
-    try {
-      const [accounts, devices] = await Promise.all([accountsApi.list(), devicesApi.list()]);
-      const a = accounts.find((x) => x.id === id) ?? null;
-      setAccount(a);
-      setDevice(a ? (devices.find((d) => d.serial === a.serial) ?? null) : null);
-    } catch (e) {
-      toast.error(String(e));
-    }
-  }, [id]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  const job = useJobRunner(load);
 
   const back = (
     <Button variant="ghost" size="sm" className="self-start" nativeButton={false} render={<a href="#accounts" />}>
@@ -50,8 +35,8 @@ export function AccountDetail({ id }: { id: number }) {
     </Button>
   );
 
-  if (account === undefined) return <p className="text-sm text-muted-foreground">Loading…</p>;
-  if (account === null)
+  if (loading) return <p className="text-sm text-muted-foreground">Loading…</p>;
+  if (!account)
     return (
       <div className="flex flex-col gap-3">
         {back}
@@ -60,12 +45,18 @@ export function AccountDetail({ id }: { id: number }) {
     );
 
   const health = accountHealth(account);
-  const canAct = !job.running && isReady(device ?? undefined);
+  const canAct =
+    !checking &&
+    !error &&
+    !reserved(account.serial) &&
+    !jobs[account.serial] &&
+    !holdFor(account.serial) &&
+    isReady(device);
 
   return (
     <div className="flex flex-col gap-4">
       {back}
-
+      <HoldNotice serial={account.serial} />
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex size-12 items-center justify-center rounded-full bg-muted text-lg font-semibold">
           {account.username[0]?.toUpperCase()}
@@ -88,20 +79,54 @@ export function AccountDetail({ id }: { id: number }) {
       </div>
 
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between"><CardTitle>Groups</CardTitle><Button size="sm" variant="ghost" onClick={() => openSettings("groups")}>Manage groups</Button></CardHeader>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <CardTitle>Groups</CardTitle>
+          <Button size="sm" variant="ghost" onClick={() => openSettings("groups")}>
+            Manage groups
+          </Button>
+        </CardHeader>
         <CardContent className="flex flex-col gap-3">
-          {groupsError && <p role="alert" className="text-sm text-destructive">{groupsError}</p>}
-          {!groups.length && <p className="text-sm text-muted-foreground">Create a group in Settings to organize this account.</p>}
-          <div className="flex flex-wrap gap-3">{groups.map((g) => <label key={g.id} className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={g.accountIds.includes(account.id)} disabled={savingGroup || !!job.running} onChange={async (e) => {
-              const member = e.target.checked;
-              setSavingGroup(true);
-              try { await api.setGroupMember(g.id, account.id, member); await reloadGroups(); }
-              catch (e) { toast.error(String(e)); }
-              finally { setSavingGroup(false); }
-            }} />{g.name}
-          </label>)}</div>
-          <p className="text-xs text-muted-foreground">Warm-up keywords: {groups.filter((g) => g.accountIds.includes(account.id)).flatMap((g) => g.keywords).join(", ") || warmup.keywords.join(", ") || "For You"}</p>
+          {groupsError && (
+            <p role="alert" className="text-sm text-destructive">
+              {groupsError}
+            </p>
+          )}
+          {!groups.length && (
+            <p className="text-sm text-muted-foreground">Create a group in Settings to organize this account.</p>
+          )}
+          <div className="flex flex-wrap gap-3">
+            {groups.map((g) => (
+              <label key={g.id} className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={g.accountIds.includes(account.id)}
+                  disabled={savingGroup || reserved(account.serial)}
+                  onChange={async (e) => {
+                    const member = e.target.checked;
+                    setSavingGroup(true);
+                    try {
+                      await api.setGroupMember(g.id, account.id, member);
+                      await reloadGroups();
+                    } catch (e) {
+                      toast.error(String(e));
+                    } finally {
+                      setSavingGroup(false);
+                    }
+                  }}
+                />
+                {g.name}
+              </label>
+            ))}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Warm-up keywords:{" "}
+            {groups
+              .filter((g) => g.accountIds.includes(account.id))
+              .flatMap((g) => g.keywords)
+              .join(", ") ||
+              warmup.keywords.join(", ") ||
+              "For You"}
+          </p>
         </CardContent>
       </Card>
       <div className="grid gap-4 md:grid-cols-2">
@@ -142,35 +167,51 @@ export function AccountDetail({ id }: { id: number }) {
             <p className="text-sm text-muted-foreground">
               Last warm-up: {account.lastWarmupAt ? timeAgo(account.lastWarmupAt) : "never"}
             </p>
-            <TodayUsage serial={account.serial} platform={account.platform} username={account.username} refresh={job.running?.label ?? ""} />
+            <TodayUsage
+              serial={account.serial}
+              platform={account.platform}
+              username={account.username}
+              refresh={String(reserved(account.serial))}
+            />
             <div className="flex flex-wrap gap-2">
               <Button
-                disabled={!canAct || savingGroup}
-                onClick={() => job.run(`Warm-up: ${accountName(account)}`, account.serial, () => accountsApi.warmUp(account, warmup))}
+                disabled={!canAct || savingGroup || account.status !== "ok"}
+                onClick={() =>
+                  run([
+                    {
+                      label: "Warm up " + accountName(account),
+                      serial: account.serial,
+                      run: async () => {
+                        if (await accountsApi.warmUp(account, warmup)) return null;
+                        return "Warm-up finished";
+                      },
+                    },
+                  ])
+                }
               >
                 <Flame /> Warm up now
               </Button>
               <Button
                 variant="outline"
                 disabled={!canAct || savingGroup}
-                onClick={() => job.run(`Switching to ${accountName(account)}`, account.serial, () => accountsApi.switchTo(account))}
+                onClick={() =>
+                  run([
+                    {
+                      label: "Switch to " + accountName(account),
+                      serial: account.serial,
+                      run: async () => {
+                        await accountsApi.switchTo(account);
+                        return "Account switched";
+                      },
+                    },
+                  ])
+                }
               >
                 <ArrowLeftRight /> Switch to
               </Button>
             </div>
             {!isReady(device ?? undefined) && (
               <p className="text-xs text-muted-foreground">The phone is not connected.</p>
-            )}
-            {job.running && (
-              <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/50 px-3 py-2 text-sm">
-                <div className="min-w-0">
-                  <div className="font-medium">{job.running.label}</div>
-                  <div className="truncate text-xs text-muted-foreground">{job.progress ?? "Starting…"}</div>
-                </div>
-                <Button variant="outline" size="sm" onClick={job.stop}>
-                  <Square /> Stop
-                </Button>
-              </div>
             )}
           </CardContent>
         </Card>

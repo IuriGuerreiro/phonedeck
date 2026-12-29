@@ -1,7 +1,14 @@
 // Platforms the worker can automate. Same list as platforms.rs and worker/src/platforms.
 import type { PlatformId, PostVisibility } from "@/api";
 
-export type PlatformInfo = { id: PlatformId; label: string; package: string; visibilities: PostVisibility[]; /** Accounts are called @name there. Facebook profiles go by their full name. */ handles: boolean };
+export type PlatformInfo = {
+  id: PlatformId;
+  label: string;
+  /** Accounts are called @name there. Facebook profiles go by their full name. */
+  handles: boolean;
+  package: string;
+  visibilities: PostVisibility[];
+};
 
 export const PLATFORMS: PlatformInfo[] = [
   { id: "tiktok", label: "TikTok", package: "com.zhiliaoapp.musically", visibilities: ["private", "public"], handles: true },

@@ -290,6 +290,7 @@ fn record_accounts(
     }
     let Some(username) = job["username"].as_str() else { return Ok(()) };
     let event = match reply {
+        Ok(result) if result["stopped"] == true => return Ok(()),
         Ok(_) if job["action"] == "warmup" => AccountEvent::WarmedUp,
         Ok(_) => AccountEvent::Seen,
         Err(e) if e.code.as_deref() == Some("needs_attention") => AccountEvent::NeedsAttention(&e.message),
@@ -383,6 +384,7 @@ pub fn run() {
             selling::control_sale_listing,
             posting::list_posts,
             posting::create_post,
+            posting::reuse_post_video,
             posting::upload_post_chunk,
             posting::finish_post_upload,
             posting::delete_post,

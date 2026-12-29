@@ -47,11 +47,11 @@ export function PcSetup({ status, refresh }: Props) {
   return (
     <div className="flex flex-col gap-4">
       <Card>
-        <CardHeader className="flex flex-row items-start justify-between gap-4">
+        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-4">
           <div>
             <CardTitle>Tools on this PC</CardTitle>
             <CardDescription className="mt-1">
-              Missing tools install into <code className="text-xs">{status.toolsDir}</code>. No sudo needed.
+              Missing tools install into <code className="break-all text-xs">{status.toolsDir}</code>. No administrator access needed.
             </CardDescription>
           </div>
           <div className="flex gap-2">
@@ -168,7 +168,7 @@ function UdevCard({ udev, refresh }: { udev: SetupStatus["udev"]; refresh: () =>
           {udev.installed ? <Badge>Rule found</Badge> : <Badge variant="outline">No rule found</Badge>}
         </CardTitle>
         <CardDescription className="mt-1">
-          Without an Android udev rule, adb shows phones as “no permissions”.
+          Allow this PC to connect to Android phones over USB.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">

@@ -18,7 +18,7 @@ export type JobRun = {
   id: number;
   serial: string;
   action: string;
-  status: "running" | "ok" | "error";
+  status: "running" | "ok" | "error" | "stopped";
   error: string | null;
   startedAt: string;
   finishedAt: string | null;
@@ -231,6 +231,7 @@ export type Usage = { likes: number; follows: number; minutes: number };
 export const api = {
   listPosts: () => invoke<Post[]>("list_posts"),
   createPost: (draft: { accountId: number; name: string; caption: string; visibility: PostVisibility; bytes: number }) => invoke<number>("create_post", draft),
+  reusePostVideo: (source: number, id: number) => invoke<boolean>("reuse_post_video", { source, id }),
   uploadPostChunk: (id: number, offset: number, data: number[]) => invoke<void>("upload_post_chunk", { id, offset, data }),
   finishPostUpload: (id: number) => invoke<void>("finish_post_upload", { id }),
   deletePost: (id: number) => invoke<void>("delete_post", { id }),

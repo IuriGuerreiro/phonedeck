@@ -240,6 +240,10 @@ pub(crate) async fn dispatch(app: &AppHandle, name: &str, a: Value) -> Result<Re
             let (account_id, name, caption, visibility, bytes) = (arg(&a, "accountId")?, arg(&a, "name")?, arg(&a, "caption")?, arg(&a, "visibility")?, arg(&a, "bytes")?);
             to_json(blocking(app, move |x| crate::posting::create_post(x.state(), account_id, name, caption, visibility, bytes)).await?)
         }
+        "reuse_post_video" => {
+            let (source, id) = (arg(&a, "source")?, arg(&a, "id")?);
+            to_json(blocking(app, move |x| crate::posting::reuse_post_video(x.state(), x.state(), source, id)).await?)
+        }
         "upload_post_chunk" => {
             let (id, offset, data) = (arg(&a, "id")?, arg(&a, "offset")?, arg(&a, "data")?);
             to_json(blocking(app, move |x| crate::posting::upload_post_chunk(x.state(), x.state(), id, offset, data)).await?)

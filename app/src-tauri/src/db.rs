@@ -594,7 +594,8 @@ impl Db {
     pub fn recent_runs(&self, limit: u32) -> rusqlite::Result<Vec<JobRun>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT id, serial, action, status, error, started_at, finished_at
+            "SELECT id, serial, action, CASE WHEN json_extract(CASE WHEN json_valid(result) THEN result END, '$.stopped') = 1
+                 THEN 'stopped' ELSE status END, error, started_at, finished_at
              FROM job_runs ORDER BY id DESC LIMIT ?1",
         )?;
         let rows = stmt.query_map([limit], |r| {
@@ -626,6 +627,14 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stopped_warmup_is_not_a_completed_run_in_activity() {
+        let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+        let id = db.start_run("A", "warmup", "{}").unwrap();
+        db.finish_run(id, &Ok(r#"{"stopped":true}"#.into())).unwrap();
+        assert_eq!(db.recent_runs(1).unwrap()[0].status, "stopped");
+    }
 
     #[test]
     fn groups_persist_and_apply_only_to_assigned_accounts() {
