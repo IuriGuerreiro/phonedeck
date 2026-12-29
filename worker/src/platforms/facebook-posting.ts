@@ -4,9 +4,9 @@
 import { stat } from "node:fs/promises";
 import type { Browser } from "../devices.ts";
 import { checkScreen } from "../screen-check.ts";
-import { byDesc, dismissSystemPrompts, findAny, labelRe, sleep, tap, tapAny } from "../ui.ts";
-import { HOME_TAB, PLAYER, PROFILE_REELS, backToGrid, goToTabs, nodes, openProfile, same } from "./facebook.ts";
-import { reelDetails, reelTiles } from "./facebook-parse.ts";
+import { byDesc, byText, dismissSystemPrompts, findAny, labelRe, sleep, tap, tapAny } from "../ui.ts";
+import { HOME_TAB, PROFILE_REELS, backToGrid, goToTabs, nodes, openProfile, openReel, same } from "./facebook.ts";
+import { PINNED, hasNewReel, reelDetails, reelTiles } from "./facebook-parse.ts";
 import { adbShell, confirmMs, pushVideo, sameCaption, type PostContent } from "./posting.ts";
 
 const PKG = "com.facebook.katana";
@@ -21,11 +21,15 @@ const OUR_ALBUM = [byDesc(`(?i)^(select album|selecionar álbum|seleccionar álb
 const ALBUM_ROW = /^(select album|selecionar álbum|seleccionar álbum), /i;
 const GALLERY_ITEM = /^(create reel with|criar reel com|crear reel con) /i;
 const IS_VIDEO = /^(create reel with|criar reel com|crear reel con) v[ií]deo\b/i;
+// "Continue editing your last reel?", after one that was prepared but not shared.
+const SAVE_DRAFT = [byText(labelRe("Save as draft", "Save to drafts", "Save draft", "Guardar nos rascunhos", "Salvar rascunho", "Salvar nos rascunhos", "Guardar en borradores", "Guardar borrador"))];
 const NEXT = [byDesc(labelRe("Next", "Seguinte", "Avançar", "Siguiente", "Next, go to sharing options", "Em seguida, acede às opções de partilha"))];
 const CAPTION = ['android=new UiSelector().className("android.widget.AutoCompleteTextView")'];
 const SHARE_NOW = [byDesc(labelRe("Share now", "Partilhar agora", "Compartilhar agora", "Compartir ahora"))];
 const CONTINUE = [byDesc(labelRe("Continue", "Continuar"))];
 const DONE = [byDesc(labelRe("Done", "Concluído", "Concluir", "Listo"))];
+const PROFILE_TABS = [byDesc("(?i)^[^,]+, 1 (of|de) [0-9]+$")];
+const NEW_REEL_TILE = [byDesc(labelRe("Create reel", "Criar reel", "Crear reel"))];
 const WHO = "who can see this[?]|quem pode ver isto[?]|quem pode ver isso[?]|quién puede ver esto[?]";
 const AUDIENCE = { private: ["Only me", "Apenas eu", "Só eu", "Somente eu", "Solo yo"], public: ["Public", "Público"] };
 
@@ -44,17 +48,40 @@ async function upright<T>(serial: string, fn: () => Promise<T>): Promise<T> {
   }
 }
 
-/** How many of the first reels had this caption before the post, so an old one can't pass for the new one. */
-const already = new Map<number, number>();
-/** Up to three pinned reels come before the newest one. */
-const PINNED = 3;
+/** The profile's captions before the post, and the screen the post was left on. By phone. */
+const prepared = new Map<string, { postId: number; before: string[]; screen: string }>();
+/** More reels in a row with the same caption than this can't be told apart in reasonable time. */
+const MAX_READ = 12;
+
+/**
+ * Identifies the open share screen: the running app and this one instance of the screen. Facebook doesn't show the
+ * account or the file there, but choosing another video or switching profile opens a new screen.
+ */
+async function screenId(serial: string): Promise<string> {
+  const pid = await adbShell(serial, "pidof", PKG).catch(() => "");
+  const top = await adbShell(serial, "dumpsys activity activities | grep -E '(top|m)ResumedActivity'");
+  const record = top.match(/ActivityRecord\{(\S+) \S+ com\.facebook\.katana\/\S+ (t\d+)/);
+  if (!pid || !record) throw new Error("Could not identify Facebook's share screen");
+  return `${pid} ${record[1]} ${record[2]}`;
+}
 
 export const prepareFacebookPost = (s: Browser, serial: string, username: string, content: PostContent) => upright(serial, async () => {
-  already.set(content.postId, await countCaption(s, username, content.caption, PINNED));
+  prepared.delete(serial);
   await copyVideo(s, serial, content);
   // A fresh start: a half-made reel or an open reel would be in the way, and the gallery has to be read again.
   await s.terminateApp(PKG);
+  // Also checks the account, after the restart. See hasNewReel for how far this has to read.
+  const before = await readCaptions(s, username, (c) => c.length >= MAX_READ || (c.length > PINNED && !sameCaption(c[c.length - 1], content.caption)));
+  if (before.length >= MAX_READ) throw new Error("This profile's newest reels all have this caption, so a new one can't be told apart. Change the caption.");
   await (await goToTabs(s, HOME_TAB)).click();
+  if (!(await findAny(s, CREATE, 5000))) {
+    // Facebook hides its top bar after scrolling, here through the reels. Pulling down a little shows it again.
+    const { width, height } = await s.getWindowSize();
+    await s.action("pointer", { parameters: { pointerType: "touch" } })
+      .move({ x: Math.round(width / 2), y: Math.round(height * 0.45) }).down().pause(50)
+      .move({ x: Math.round(width / 2), y: Math.round(height * 0.6), duration: 400 }).pause(200).up().perform();
+    await sleep(1000);
+  }
   await tapAny(s, CREATE, "the Create button", 8000);
   await tapAny(s, REEL, "Reel in the Create menu", 5000);
   await pickVideo(s);
@@ -68,6 +95,7 @@ export const prepareFacebookPost = (s: Browser, serial: string, username: string
   if (await s.isKeyboardShown()) await s.hideKeyboard();
   await setAudience(s, content.visibility);
   await assertReview(s, content);
+  prepared.set(serial, { postId: content.postId, before, screen: await screenId(serial) });
 });
 
 async function copyVideo(s: Browser, serial: string, content: PostContent) {
@@ -82,7 +110,13 @@ async function copyVideo(s: Browser, serial: string, content: PostContent) {
 
 /** Open our album and its only video. */
 async function pickVideo(s: Browser) {
-  const menu = await findAny(s, ALBUM_MENU, 10_000);
+  let menu = await findAny(s, [...ALBUM_MENU, ...SAVE_DRAFT], 10_000);
+  const draft = await findAny(s, SAVE_DRAFT, 500);
+  if (draft) {
+    // Never discard it: it may be a reel a person was making.
+    await draft.click();
+    menu = await findAny(s, ALBUM_MENU, 10_000);
+  }
   if (!menu) {
     await dismissSystemPrompts(s);
     throw new Error("Facebook can't open the gallery. On the phone, allow Facebook to use photos and videos (Settings → Apps → Facebook → Permissions), then try again.");
@@ -145,6 +179,11 @@ async function assertReview(s: Browser, content: PostContent) {
 
 export const publishFacebookPost = (s: Browser, serial: string, username: string, content: PostContent, onPress: () => void, note: (text: string) => void) => upright(serial, async () => {
   await checkScreen(s, PKG);
+  const ready = prepared.get(serial);
+  prepared.delete(serial);
+  if (ready?.postId !== content.postId || ready.screen !== await screenId(serial)) {
+    throw new Error("The reel on the phone was changed or reopened since it was prepared. Prepare it again.");
+  }
   await assertReview(s, content);
   const button = await findAny(s, SHARE_NOW, 4000);
   if (!button) throw new Error("Could not find Share now on screen");
@@ -153,40 +192,50 @@ export const publishFacebookPost = (s: Browser, serial: string, username: string
   await sleep(4000);
   if (await findAny(s, SHARE_NOW, 1500)) throw new Error("Facebook is still showing the share screen. Check the phone before trying again.");
   note("Uploading to Facebook…");
-  const before = already.get(content.postId) ?? 0;
   const deadline = Date.now() + confirmMs((await stat(content.filePath)).size);
   while (Date.now() < deadline) {
     await sleep(8000);
     await dismissSystemPrompts(s);
     await checkScreen(s, PKG);
-    // The new reel pushes the others one place down, so look one further than before.
-    const now = await countCaption(s, username, content.caption, PINNED + 1).catch((err) => {
+    // Never restarts Facebook: that could stop the upload.
+    const after = await readCaptions(s, username, (c) => c.length > ready.before.length, false).catch((err) => {
       if (err?.code === "needs_attention") throw err;
-      return 0;
+      return null;
     });
-    if (now > before) { already.delete(content.postId); return; }
+    if (after && hasNewReel(ready.before, after, content.caption)) return;
   }
   throw new Error("Share was pressed, but the reel hasn't shown up on the profile yet. Check Facebook before posting again.");
 });
 
-/** How many of the profile's first `limit` reels have `caption`. Private reels have no link, so captions are all there is. */
-export async function countCaption(s: Browser, username: string, caption: string, limit: number): Promise<number> {
-  if (!same(await openProfile(s), username)) throw new Error("Facebook profile does not match the requested account");
-  const tab = await findAny(s, PROFILE_REELS, 3000);
-  if (!tab) return 0;
-  await tab.click();
-  await sleep(3000);
-  const { height } = await s.getWindowSize();
-  let matches = 0;
-  const count = Math.min(limit, reelTiles(await nodes(s)).length);
-  for (let i = 0; i < count; i++) {
-    const tile = reelTiles(await nodes(s))[i];
-    if (!tile || tile.box[1] > height * 0.8) break;
-    await tap(s, (tile.box[0] + tile.box[2]) / 2, (tile.box[1] + Math.min(tile.box[3], height * 0.85)) / 2);
-    if (!(await findAny(s, PLAYER, 8000))) break;
-    await sleep(1000);
-    if (sameCaption(reelDetails(await nodes(s), tile.views)?.caption ?? "", caption)) matches++;
-    if (!(await backToGrid(s))) break;
+/**
+ * Captions of the profile's first reels, in grid order, until `enough` says so or the grid ends.
+ * Private reels have no link, so captions are all there is. Throws rather than return a partial list.
+ */
+export async function readCaptions(s: Browser, username: string, enough: (captions: string[]) => boolean, restart = true): Promise<string[]> {
+  if (!same(await openProfile(s, restart), username)) throw new Error("Facebook profile does not match the requested account");
+  const tab = await findAny(s, PROFILE_REELS, 8000);
+  if (!tab) {
+    // The other tabs are there, so the profile has loaded and just has no reels.
+    if (await findAny(s, PROFILE_TABS, 1000)) return [];
+    throw new Error("The Facebook profile's tabs did not load");
   }
-  return matches;
+  await tab.click();
+  const deadline = Date.now() + 10_000;
+  while (true) {
+    await sleep(2500);
+    if (reelTiles(await nodes(s)).length) break;
+    if (Date.now() < deadline) continue;
+    if (await findAny(s, NEW_REEL_TILE, 1000)) return [];
+    throw new Error("The Facebook profile's reels did not load");
+  }
+  const captions: string[] = [];
+  while (!enough(captions)) {
+    const tile = await openReel(s, captions.length + 1);
+    if (!tile) break;
+    const details = reelDetails(await nodes(s), tile.views);
+    if (!details) throw new Error("Could not read a reel on the Facebook profile");
+    captions.push(details.caption.replace(/\s+/g, " ").trim());
+    if (!(await backToGrid(s))) throw new Error("Facebook did not return to the reels grid");
+  }
+  return captions;
 }

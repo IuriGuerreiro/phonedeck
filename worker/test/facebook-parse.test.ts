@@ -1,7 +1,7 @@
 // Labels copied from a real phone (Facebook in Portuguese) unless noted.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { headerCount, parseCount, parseReactions, profileName, reelDetails, reelIdentity, reelTiles, switcherRows, type Node } from "../src/platforms/facebook-parse.ts";
+import { hasNewReel, headerCount, parseCount, parseReactions, profileName, reelDetails, reelIdentity, reelTiles, switcherRows, type Node } from "../src/platforms/facebook-parse.ts";
 import { findBlock } from "../src/screen-check.ts";
 
 const n = (cls: string, text: string, desc: string, box: Node["box"]): Node =>
@@ -85,4 +85,27 @@ test("counts a reel on your own profile once", () => {
     n("ViewGroup", "0", "0", [438, 2045, 458, 2078]),
   ]);
   assert.deepEqual(tiles, [{ index: 1, views: 0, box }]);
+});
+
+test("only a reel that was added counts as the new one", () => {
+  const yes = (before: string[], after: string[]) => assert.equal(hasNewReel(before, after, "new"), true, `${before} -> ${after}`);
+  const no = (before: string[], after: string[]) => assert.equal(hasNewReel(before, after, "new"), false, `${before} -> ${after}`);
+  yes([], ["new"]);
+  yes(["a", "b", "c", "d"], ["new", "a", "b", "c", "d"]);
+  yes(["p1", "p2", "p3", "a"], ["p1", "p2", "p3", "new", "a"]);
+  yes(["new"], ["new", "new"]);
+  yes(["p1", "p2", "p3", "new", "a"], ["p1", "p2", "p3", "new", "new", "a"]);
+  // Nothing was added: the list is only read one reel further, and that one is old.
+  no(["a", "b", "c", "d"], ["a", "b", "c", "d", "new"]);
+  no(["p1", "p2", "p3", "new", "a"], ["p1", "p2", "p3", "new", "a", "new"]);
+  no(["new"], ["new"]);
+  no(["a"], ["other", "a"]);
+  no([], []);
+});
+
+test("notices two Facebook profiles with the same name", () => {
+  const row = (name: string, y: number) => n("ViewGroup", "", name, [44, y, 1036, y + 176]);
+  const twice = (...rows: Node[]) => switcherRows(rows, 1080).map((r) => [r.name, r.twice]);
+  assert.deepEqual(twice(row("Ana Silva", 1000), row("Shop", 1176), row("ana silva, 2 notificações", 1352)), [["Ana Silva", true], ["Shop", false]]);
+  assert.deepEqual(twice(row("Ana Silva", 1000), n("ViewGroup", "", "Ana Silva", [60, 1010, 1020, 1160])), [["Ana Silva", false]]);
 });

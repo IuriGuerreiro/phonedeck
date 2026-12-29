@@ -4,7 +4,7 @@ import type { Browser } from "../devices.ts";
 import { checkScreen, parseScreen, readScreen } from "../screen-check.ts";
 import { byDesc, dismissSystemPrompts, findAny, labelRe, sleep, swipeUp, tap, tapAny } from "../ui.ts";
 import { prepareFacebookPost, publishFacebookPost, remoteVideo } from "./facebook-posting.ts";
-import { headerCount, profileName, reelDetails, reelIdentity, reelTiles, switcherRows } from "./facebook-parse.ts";
+import { headerCount, profileName, reelDetails, reelIdentity, reelTiles, switcherRows, type Tile } from "./facebook-parse.ts";
 import { NeedsAttention, type Platform } from "./types.ts";
 import type { VideoMeasurement } from "./video-metrics.ts";
 
@@ -49,8 +49,8 @@ async function ensureForeground(s: Browser) {
   await checkScreen(s, PKG);
 }
 
-/** Bring up a screen with the tab bar and return the wanted tab. */
-export async function goToTabs(s: Browser, tab: string[]) {
+/** Bring up a screen with the tab bar and return the wanted tab. Without `restart`, Facebook is never closed: it may be uploading. */
+export async function goToTabs(s: Browser, tab: string[], restart = true) {
   await ensureForeground(s);
   let found = await findAny(s, tab, 3000);
   let seen: NeedsAttention["seen"];
@@ -61,6 +61,7 @@ export async function goToTabs(s: Browser, tab: string[]) {
     await s.back();
     found = await findAny(s, tab, 1500);
   }
+  if (!found && !restart) throw new Error("Facebook's tab bar is not on screen");
   if (!found) {
     // Deep in a search, a reel or a profile: a fresh start always lands on the home feed.
     await s.terminateApp(PKG);
@@ -72,13 +73,19 @@ export async function goToTabs(s: Browser, tab: string[]) {
 }
 
 /** Open the active profile and return its name. */
-export async function openProfile(s: Browser): Promise<string> {
-  await (await goToTabs(s, PROFILE_TAB)).click();
+export async function openProfile(s: Browser, restart = true): Promise<string> {
+  await (await goToTabs(s, PROFILE_TAB, restart)).click();
   // "Edit profile" only shows on your own profile, once it has loaded.
-  if (!(await findAny(s, EDIT_PROFILE, 10_000))) {
-    await checkScreen(s, PKG);
-    throw new Error("Facebook profile did not load");
+  let loaded = await findAny(s, EDIT_PROFILE, 10_000);
+  if (!loaded) await checkScreen(s, PKG);
+  if (!loaded && restart) {
+    // Facebook sometimes starts with its tab bar under Android's buttons, where taps don't reach it. Seen on a real phone.
+    await s.terminateApp(PKG);
+    await (await goToTabs(s, PROFILE_TAB)).click();
+    loaded = await findAny(s, EDIT_PROFILE, 10_000);
+    if (!loaded) await checkScreen(s, PKG);
   }
+  if (!loaded) throw new Error("Facebook profile did not load");
   await sleep(800);
   const name = profileName(await nodes(s));
   if (!name) throw new Error("Facebook profile name not found");
@@ -140,6 +147,36 @@ export async function backToGrid(s: Browser): Promise<boolean> {
     if (reelTiles(await nodes(s)).length) return true;
   }
   return false;
+}
+
+/** Open reel number `index` of the grid on screen, scrolling down to it. Null when the grid ends before it. */
+export async function openReel(s: Browser, index: number): Promise<Tile | null> {
+  const { width, height } = await s.getWindowSize();
+  let lastPage = "";
+  let still = 0;
+  for (let i = 0; i < 40; i++) {
+    const tiles = reelTiles(await nodes(s));
+    // Below ~0.86 the tab bar covers the tiles.
+    const tile = tiles.find((t) => t.index === index && t.box[1] < height * 0.8 && t.box[3] > height * 0.15);
+    if (tile) {
+      await tap(s, (tile.box[0] + tile.box[2]) / 2, (Math.max(tile.box[1], height * 0.15) + Math.min(tile.box[3], height * 0.85)) / 2);
+      if (!(await findAny(s, PLAYER, 8000))) throw new Error("Facebook did not open the reel");
+      await sleep(1000);
+      return tile;
+    }
+    if (tiles.length && tiles.every((t) => t.index > index)) throw new Error("Lost the place in the reels grid");
+    const page = tiles.map((t) => `${t.index}:${t.box}`).join();
+    // Twice the same: more reels may still be loading the first time.
+    still = page === lastPage ? still + 1 : 0;
+    if (still === 2) return null;
+    lastPage = page;
+    // Stops before letting go, so the grid doesn't fly past a row.
+    await s.action("pointer", { parameters: { pointerType: "touch" } })
+      .move({ x: Math.round(width / 2), y: Math.round(height * 0.7) }).down().pause(50)
+      .move({ x: Math.round(width / 2), y: Math.round(height * 0.4), duration: 500 }).pause(200).up().perform();
+    await sleep(1500);
+  }
+  throw new Error("The reels grid did not end");
 }
 
 /** Collect reels from the profile on screen, newest first. */
@@ -225,8 +262,14 @@ export const facebook: Platform = {
   },
 
   async switchAccount(s, username) {
-    if (same(await openProfile(s), username)) return;
+    const active = await openProfile(s);
+    // Also when the name already matches: another profile may have the same one.
     const target = (await openSwitcher(s)).find((r) => same(r.name, username));
+    if (target?.twice) {
+      await s.back();
+      throw new Error(`This phone has two Facebook profiles called ${username}, so Tapfleet can't tell them apart. Rename one on Facebook, then sync accounts again.`);
+    }
+    if (same(active, username)) { await s.back(); return; }
     if (!target) {
       await s.back();
       throw new Error(`${username} is not logged in on this phone's Facebook`);

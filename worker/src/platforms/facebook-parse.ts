@@ -1,4 +1,5 @@
 // Facebook's labels, turned into numbers and names. No phone needed, so all of it is unit tested.
+import { sameCaption } from "./posting.ts";
 import type { parseScreen } from "../screen-check.ts";
 
 export type Node = ReturnType<typeof parseScreen>[number];
@@ -100,15 +101,21 @@ const NOT_A_PROFILE = /^(create|criar|crear|add|adicionar|añadir|agregar|log ?i
 const OTHER_APP = /,\s*(conta|cuenta)?\s*(de\s+)?(instagram|whatsapp|threads)\b/i;
 const NOTIFICATIONS = /,\s*\d+\s*(notif|notific)[^,]*$/i;
 
-/** Profiles and pages in the switcher sheet, top to bottom. Instagram accounts are listed there too; those are left out. */
-export function switcherRows(nodes: Node[], screenWidth: number): { name: string; box: Node["box"] }[] {
-  const rows: { name: string; box: Node["box"] }[] = [];
+/**
+ * Profiles and pages in the switcher sheet, top to bottom, the active one included. Instagram accounts are
+ * listed there too; those are left out. `twice`: another profile has the same name, so the name can't tell them apart.
+ */
+export function switcherRows(nodes: Node[], screenWidth: number): { name: string; twice: boolean; box: Node["box"] }[] {
+  const rows: { name: string; twice: boolean; box: Node["box"] }[] = [];
   for (const n of nodes) {
     const [x1, y1, x2, y2] = n.box;
     const text = n.desc.trim();
     if (!text || x2 - x1 < screenWidth * 0.8 || y2 - y1 < 80 || NOT_A_PROFILE.test(text) || OTHER_APP.test(text)) continue;
     const name = text.replace(NOTIFICATIONS, "").trim();
-    if (!rows.some((r) => r.name === name)) rows.push({ name, box: n.box });
+    const known = rows.find((r) => r.name.toLowerCase() === name.toLowerCase());
+    if (!known) rows.push({ name, twice: false, box: n.box });
+    // A box inside the same row is the same profile again; one below it is another profile.
+    else if (y1 >= known.box[3] || y2 <= known.box[1]) known.twice = true;
   }
   return rows;
 }
@@ -121,4 +128,20 @@ export function reelIdentity(link: string): { platformVideoId: string; url: stri
   const id = url.pathname.match(/^\/reel\/(\d+)\/?$/)?.[1];
   if (!id) throw new Error("Facebook did not expose a permanent reel link");
   return { platformVideoId: id, url: `https://www.facebook.com/reel/${id}` };
+}
+
+/** Up to three pinned reels come before the newest one. */
+export const PINNED = 3;
+
+/**
+ * Whether `after` is `before` with one new reel captioned `caption` added at the front or behind the pinned ones.
+ * Both are captions in grid order. `before` must reach past the pinned reels and not end on `caption`, or be the
+ * whole grid; `after` is read one reel further. Then an old reel with this caption can't pass for the new one.
+ */
+export function hasNewReel(before: string[], after: string[], caption: string): boolean {
+  if (after.length !== before.length + 1) return false;
+  for (let at = 0; at <= Math.min(PINNED, before.length); at++) {
+    if (sameCaption(after[at], caption) && before.every((c, i) => c === after[i < at ? i : i + 1])) return true;
+  }
+  return false;
 }
