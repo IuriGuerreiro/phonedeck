@@ -1,0 +1,252 @@
+// Facebook (com.facebook.katana). Tested on Android 13, app UI in Portuguese (Portugal).
+// Resource ids are stripped from the app, so this matches on accessibility labels.
+import type { Browser } from "../devices.ts";
+import { checkScreen, parseScreen, readScreen } from "../screen-check.ts";
+import { byDesc, dismissSystemPrompts, findAny, labelRe, sleep, swipeUp, tap, tapAny } from "../ui.ts";
+import { headerCount, profileName, reelDetails, reelIdentity, reelTiles, switcherRows } from "./facebook-parse.ts";
+import { NeedsAttention, type Platform } from "./types.ts";
+import type { VideoMeasurement } from "./video-metrics.ts";
+
+const PKG = "com.facebook.katana";
+// "Perfil, separador 6 de 6". The tab word matters: a profile has its own "Reels, 3 de 3".
+const tabBar = (...names: string[]) => [byDesc(`(?i)^(${names.join("|")}), (tab|separador|aba|guia|pestaña) .*`)];
+const PROFILE_TAB = tabBar("Profile", "Perfil");
+const REELS_TAB = tabBar("Reels", "Video", "Vídeo");
+const PROFILE_REELS = [byDesc("(?i)^reels, [0-9]+ (of|de) [0-9]+$")];
+const SWITCHER = [byDesc(labelRe("Open profile switcher", "Opens profile switcher", "Abre o seletor de perfil", "Abrir seletor de perfil", "Abre el selector de perfiles"))];
+const EDIT_PROFILE = [byDesc(labelRe("Edit profile", "Editar perfil"))];
+const SEARCH = [byDesc(labelRe("Search", "Pesquisar", "Buscar"))];
+const SEARCH_FIELD = ['android=new UiSelector().className("android.widget.EditText")'];
+// Search results are grid cells: "Reel de <creator>,Há 5 sem,<caption>,…".
+const RESULT = [byDesc("(?is)^reel (de|by|from) [^,]+,.+")];
+const PLAYER = [byDesc("(?i)^reel( (de|by|from) [^,]+)?$")];
+const FOLLOW = [byDesc("(?i)^(follow|seguir) .+")];
+const SHARE = [byDesc("(?i)^(share|partilhar|compartilhar|compartir)(,.*)?$")];
+const COPY_LINK = [byDesc(labelRe("Copy link", "Copiar ligação", "Copiar link", "Copiar enlace"))];
+const FOLLOWERS = /^(followers?|seguidor(es)?)$/i;
+const FRIENDS = /^(friends?|amigos?)$/i;
+const FOLLOWING = /^(following|a seguir|seguindo|seguidos|siguiendo)$/i;
+
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+async function nodes(s: Browser, allWindows = false) {
+  const xml = allWindows ? await readScreen(s) : await s.getPageSource();
+  return parseScreen(xml ?? "").filter((n) => n.pkg === PKG);
+}
+
+async function ensureForeground(s: Browser) {
+  await s.activateApp(PKG);
+  const deadline = Date.now() + 12_000;
+  while ((await s.getCurrentPackage()) !== PKG && Date.now() < deadline) {
+    if (await dismissSystemPrompts(s)) continue;
+    await sleep(500);
+  }
+  await sleep(1000);
+  await dismissSystemPrompts(s);
+  if ((await s.getCurrentPackage()) !== PKG) throw new NeedsAttention("Facebook did not come to the foreground");
+  await checkScreen(s, PKG);
+}
+
+/** Bring up a screen with the tab bar and return the wanted tab. */
+async function goToTabs(s: Browser, tab: string[]) {
+  await ensureForeground(s);
+  let found = await findAny(s, tab, 3000);
+  let seen: NeedsAttention["seen"];
+  if (!found) {
+    // Keep what was there: going back or restarting may close it before a person sees it.
+    const xml = await checkScreen(s, PKG);
+    seen = { xml: xml ?? undefined, png: await s.takeScreenshot().catch(() => undefined) };
+    await s.back();
+    found = await findAny(s, tab, 1500);
+  }
+  if (!found) {
+    // Deep in a search, a reel or a profile: a fresh start always lands on the home feed.
+    await s.terminateApp(PKG);
+    await ensureForeground(s);
+    found = await findAny(s, tab, 12_000);
+  }
+  if (!found) throw new NeedsAttention("Facebook's tab bar was not found (logged out or a popup is open?)", seen);
+  return found;
+}
+
+/** Open the active profile and return its name. */
+async function openProfile(s: Browser): Promise<string> {
+  await (await goToTabs(s, PROFILE_TAB)).click();
+  // "Edit profile" only shows on your own profile, once it has loaded.
+  if (!(await findAny(s, EDIT_PROFILE, 10_000))) {
+    await checkScreen(s, PKG);
+    throw new Error("Facebook profile did not load");
+  }
+  await sleep(800);
+  const name = profileName(await nodes(s));
+  if (!name) throw new Error("Facebook profile name not found");
+  return name;
+}
+
+async function openSwitcher(s: Browser) {
+  await tapAny(s, SWITCHER, "the profile switcher", 5000);
+  const { width } = await s.getWindowSize();
+  const deadline = Date.now() + 6000;
+  while (Date.now() < deadline) {
+    await sleep(800);
+    // The sheet is a window of its own.
+    const rows = switcherRows(await nodes(s, true), width);
+    if (rows.length) return rows;
+  }
+  throw new Error("Facebook profile switcher did not open");
+}
+
+/** Search `keyword` in Reels and start playing the first result. */
+async function openSearchResults(s: Browser, keyword: string) {
+  await tapAny(s, SEARCH, "the Reels search button");
+  const field = await findAny(s, SEARCH_FIELD, 6000);
+  if (!field) throw new Error("Facebook search field did not open");
+  await field.setValue(keyword);
+  await sleep(500);
+  await s.execute("mobile: performEditorAction", { action: "search" });
+  const first = await findAny(s, RESULT, 12_000);
+  if (!first) throw new Error(`No Facebook reels found for "${keyword}"`);
+  await first.click();
+  if (!(await findAny(s, PLAYER, 8000))) throw new Error(`Facebook did not open a reel from the "${keyword}" results`);
+}
+
+/** Copy the open reel's link and turn it into its permanent address. */
+async function reelLink(s: Browser) {
+  // So an older copied link can't be mistaken for this reel's.
+  await s.setClipboard(Buffer.from("-").toString("base64"), "plaintext");
+  await tapAny(s, SHARE, "the reel's share button");
+  await tapAny(s, COPY_LINK, "Copy link", 6000);
+  let link: string | undefined;
+  for (let i = 0; i < 6 && !link; i++) {
+    await sleep(500);
+    link = Buffer.from(await s.getClipboard(), "base64").toString("utf8").match(/https:\/\/(?:[a-z0-9-]+\.)*facebook\.com\/\S+/i)?.[0];
+  }
+  if (!link) throw new Error("Facebook did not copy a reel link");
+  if (/^\/reel\/\d+/.test(new URL(link).pathname)) return reelIdentity(link);
+  // Short links (/share/r/…) redirect once to the reel. Following further could end on a login page.
+  const response = await fetch(link, { redirect: "manual", signal: AbortSignal.timeout(10_000) });
+  const target = response.headers.get("location");
+  if (!target) throw new Error("Facebook's short link did not lead to a reel");
+  return reelIdentity(new URL(target, link).href);
+}
+
+/** The share sheet stays open after copying, so it can take one step back or two. */
+async function backToGrid(s: Browser): Promise<boolean> {
+  for (let i = 0; i < 3; i++) {
+    await s.back();
+    await sleep(1500);
+    if (reelTiles(await nodes(s)).length) return true;
+  }
+  return false;
+}
+
+/** Collect reels from the profile on screen, newest first. */
+export async function readProfileReels(s: Browser, owner: string, limit = 12, stopped = () => false): Promise<VideoMeasurement[]> {
+  const tab = await findAny(s, PROFILE_REELS, 3000);
+  if (tab) { await tab.click(); await sleep(3000); }
+  const { height } = await s.getWindowSize();
+  const videos: VideoMeasurement[] = [];
+  const done = new Set<number>();
+  const ids = new Set<string>();
+  let lastPage = "";
+  while (videos.length < limit) {
+    if (stopped()) throw new Error("Video collection stopped");
+    const screen = reelTiles(await nodes(s));
+    // Below ~0.86 the tab bar covers the tiles.
+    const next = screen.find((t) => !done.has(t.index) && t.box[1] < height * 0.8 && t.box[3] > height * 0.15);
+    if (!next) {
+      const page = screen.map((t) => `${t.index}:${t.box}`).join();
+      if (page === lastPage) break;
+      lastPage = page;
+      await swipeUp(s, 400);
+      await sleep(1500);
+      continue;
+    }
+    done.add(next.index);
+    const top = Math.max(next.box[1], height * 0.15);
+    await tap(s, (next.box[0] + next.box[2]) / 2, (top + Math.min(next.box[3], height * 0.85)) / 2);
+    if (!(await findAny(s, PLAYER, 8000))) throw new Error("Facebook did not open the reel");
+    await sleep(1000);
+    await checkScreen(s, PKG);
+    const details = reelDetails(await nodes(s), next.views);
+    if (!details) throw new Error("Could not read the open reel");
+    if (details.owner && !same(details.owner, owner)) throw new Error("The reel belongs to a different Facebook profile");
+    const identity = await reelLink(s);
+    if (!ids.has(identity.platformVideoId)) {
+      ids.add(identity.platformVideoId);
+      videos.push({ ...identity, caption: details.caption, views: next.views, likes: details.likes, comments: details.comments, shares: details.shares, saves: details.saves });
+    }
+    if (!(await backToGrid(s))) throw new Error("Facebook did not return to the reels grid");
+  }
+  return videos;
+}
+
+export const facebook: Platform = {
+  id: "facebook",
+  label: "Facebook",
+  package: PKG,
+  doubleTapLikes: true,
+
+  async openFeed(s, keyword) {
+    await (await goToTabs(s, REELS_TAB)).click();
+    await sleep(2500);
+    if (keyword) await openSearchResults(s, keyword);
+    else await findAny(s, PLAYER, 8000);
+  },
+
+  async isOnFeed(s) {
+    await dismissSystemPrompts(s);
+    if ((await s.getCurrentPackage()) !== PKG) return false;
+    return !!(await findAny(s, PLAYER, 3000));
+  },
+
+  async follow(s) {
+    const btn = await findAny(s, FOLLOW, 1000);
+    if (!btn) return false;
+    await checkScreen(s, PKG);
+    await btn.click();
+    await sleep(800);
+    await checkScreen(s, PKG);
+    return true;
+  },
+
+  async listAccounts(s) {
+    const active = await openProfile(s);
+    const names = (await openSwitcher(s)).map((r) => r.name);
+    await s.back();
+    return [active, ...names.filter((n) => !same(n, active))];
+  },
+
+  async switchAccount(s, username) {
+    if (same(await openProfile(s), username)) return;
+    const target = (await openSwitcher(s)).find((r) => same(r.name, username));
+    if (!target) {
+      await s.back();
+      throw new Error(`${username} is not logged in on this phone's Facebook`);
+    }
+    await tap(s, (target.box[0] + target.box[2]) / 2, (target.box[1] + target.box[3]) / 2);
+    // Switching reloads the app.
+    await sleep(5000);
+    await checkScreen(s, PKG);
+    if (!same(await openProfile(s), username)) throw new NeedsAttention(`Facebook did not finish switching to ${username}`);
+  },
+
+  async readAccountStats(s) {
+    const username = await openProfile(s);
+    const screen = await nodes(s);
+    // Facebook leaves out counts that are zero. Personal profiles show friends instead of
+    // followers, and friends follow each other, so they count the same here.
+    return {
+      username,
+      followers: headerCount(screen, FOLLOWERS) ?? headerCount(screen, FRIENDS) ?? 0,
+      following: headerCount(screen, FOLLOWING) ?? 0,
+      likes: null,
+    };
+  },
+
+  async readVideos(s, username, stopped) {
+    const active = await openProfile(s);
+    if (!same(active, username)) throw new Error("Facebook profile does not match the requested account");
+    return readProfileReels(s, username, 12, stopped);
+  },
+};

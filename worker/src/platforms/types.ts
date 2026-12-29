@@ -4,10 +4,12 @@ import type { Browser } from "../devices.ts";
 /** What stopped the automation. A best guess; the user can correct it. */
 export type BlockKind = "captcha" | "logged_out" | "account_warning" | "popup" | "unknown";
 
-export type PlatformId = "tiktok";
+export type PlatformId = "tiktok" | "facebook";
 
 export type Platform = {
   id: PlatformId;
+  /** Name shown to people. */
+  label: string;
   package: string;
   /**
    * Go to a swipeable video feed: the main feed, or videos found by searching
@@ -23,7 +25,7 @@ export type Platform = {
   /** Usernames logged in on this phone, current one first. */
   listAccounts(s: Browser): Promise<string[]>;
   readVideos(s: Browser, username: string, stopped: () => boolean): Promise<VideoMeasurement[]>;
-  readAccountStats(s: Browser): Promise<{ username: string; followers: number; following: number; likes: number }>;
+  readAccountStats(s: Browser): Promise<{ username: string; followers: number; following: number; /** Null when the platform has no total. */ likes: number | null }>;
   /** Make `username` the active account. */
   switchAccount(s: Browser, username: string): Promise<void>;
 };

@@ -60,9 +60,16 @@ export type Job =
   | ({ action: "warmup"; serial: string; platform: string; username?: string } & WarmupOptions)
   | { action: "stop"; serial: string };
 
+/** The posting steps below are TikTok's own. */
+function requirePosting(id: string) {
+  const p = platform(id);
+  if (p.id !== "tiktok") throw new Error(`Posting on ${p.label} is not supported yet`);
+}
+
 export function runJob(job: Job): Promise<unknown> {
   switch (job.action) {
     case "prepare_post":
+      requirePosting(job.platform);
       return withJobDevice(job, (s) => guard(s, job, async () => {
         await switchTo(s, job.serial, platform(job.platform), job.username);
         progress(job.serial, "Preparing video on TikTok…");
@@ -71,6 +78,7 @@ export function runJob(job: Job): Promise<unknown> {
         return result;
       }));
     case "publish_post":
+      requirePosting(job.platform);
       return posting(job, async (s, onPress) => {
         const prepared = preparedPosts.get(job.serial);
         preparedPosts.delete(job.serial);
@@ -79,6 +87,7 @@ export function runJob(job: Job): Promise<unknown> {
         return publishTikTokPost(s, job.username, prepared, onPress, (n) => progress(job.serial, n));
       });
     case "post_video":
+      requirePosting(job.platform);
       return posting(job, async (s, onPress) => {
         await switchTo(s, job.serial, platform(job.platform), job.username);
         progress(job.serial, "Preparing video on TikTok…");
@@ -100,7 +109,7 @@ export function runJob(job: Job): Promise<unknown> {
       return withJobDevice(job, (s) =>
         guard(s, job, async () => {
           const p = platform(job.platform);
-          progress(job.serial, `Reading ${p.id} accounts…`);
+          progress(job.serial, `Reading ${p.label} accounts…`);
           return { accounts: await p.listAccounts(s) };
         }),
       );
@@ -108,7 +117,7 @@ export function runJob(job: Job): Promise<unknown> {
       return withJobDevice(job, (s) => guard(s, job, async () => {
         const p = platform(job.platform);
         await switchTo(s, job.serial, p, job.username);
-        progress(job.serial, `Reading videos for @${job.username}…`);
+        progress(job.serial, `Reading videos for ${shownName(p, job.username)}…`);
         return { videos: await p.readVideos(s, job.username, () => shouldStop(job.serial)) };
       }));
     case "account_analytics":
@@ -116,7 +125,7 @@ export function runJob(job: Job): Promise<unknown> {
         const p = platform(job.platform);
         await switchTo(s, job.serial, p, job.username);
         const stats = await p.readAccountStats(s);
-        if (stats.username.toLowerCase() !== job.username.toLowerCase()) throw new Error("TikTok profile does not match the requested account");
+        if (stats.username.toLowerCase() !== job.username.toLowerCase()) throw new Error(`${p.label} profile does not match the requested account`);
         return stats;
       }));
     case "switch_account":
@@ -170,8 +179,10 @@ function withJobDevice<T>(job: Job, fn: (s: Browser) => Promise<T>): Promise<T> 
   });
 }
 
+const shownName = (p: Platform, username: string) => (p.id === "tiktok" ? `@${username}` : username);
+
 async function switchTo(s: Browser, serial: string, p: Platform, username: string) {
-  progress(serial, `Switching to @${username}…`);
+  progress(serial, `Switching to ${shownName(p, username)}…`);
   await p.switchAccount(s, username);
 }
 
@@ -207,7 +218,7 @@ async function warmup(s: Browser, serial: string, p: Platform, opts: WarmupOptio
   let stuck = 0;
 
   const open = async () => {
-    progress(serial, keyword ? `Searching "${keyword}"…` : `Opening ${p.id} feed…`);
+    progress(serial, keyword ? `Searching "${keyword}"…` : `Opening ${p.label} feed…`);
     await p.openFeed(s, keyword);
   };
 
@@ -232,7 +243,7 @@ async function warmup(s: Browser, serial: string, p: Platform, opts: WarmupOptio
     if (!(await p.isOnFeed(s))) {
       progress(serial, "Left the video feed, going back…");
       await open();
-      if (!(await p.isOnFeed(s))) throw new NeedsAttention(`${p.id} feed is not reachable`);
+      if (!(await p.isOnFeed(s))) throw new NeedsAttention(`${p.label} feed is not reachable`);
     }
 
     await sleepUnlessStopped(serial, Math.min(randInt(watchMin * 1000, watchMax * 1000), end - Date.now()));
@@ -273,7 +284,7 @@ async function warmup(s: Browser, serial: string, p: Platform, opts: WarmupOptio
 
   // Done (or stopped): close the app and leave the phone on its home screen.
   // Not on errors: a needs-attention screen should stay up for a person to see.
-  progress(serial, `Closing ${p.id}…`);
+  progress(serial, `Closing ${p.label}…`);
   await s.execute("mobile: pressKey", { keycode: KEYCODE_HOME }).catch(() => {});
   await s.terminateApp(p.package).catch(() => {});
 

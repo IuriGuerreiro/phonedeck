@@ -169,6 +169,7 @@ export function parseProfileCount(text: string): number {
 
 export const tiktok: Platform = {
   id: "tiktok",
+  label: "TikTok",
   package: PKG,
   doubleTapLikes: true,
 

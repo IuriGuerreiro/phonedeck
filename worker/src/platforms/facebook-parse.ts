@@ -1,0 +1,123 @@
+// Facebook's labels, turned into numbers and names. No phone needed, so all of it is unit tested.
+import type { parseScreen } from "../screen-check.ts";
+
+export type Node = ReturnType<typeof parseScreen>[number];
+
+const NUMBER = String.raw`\d+(?:[.,\s]\d+)*`;
+const UNIT = String.raw`milhar\(es\)|milhares|milhar|milhões|milhão|millones|millón|thousand|million|billion|mil|mi|[kKmMbB]`;
+const COUNT = new RegExp(String.raw`(${NUMBER})\s*(?:(${UNIT})(?![\p{L}]))?`, "u");
+
+/**
+ * Case matters: Portuguese uses "m" for thousands and "M" for millions.
+ * Null when there's no number in the text.
+ */
+export function parseCount(text: string): number | null {
+  const match = text.replace(/[\u00a0\u202f]/g, " ").match(COUNT);
+  if (!match) return null;
+  const unit = match[2];
+  const scale = !unit ? 1
+    : /^(milhar|milhares|milhar\(es\)|mil|thousand|[kK]|m)$/.test(unit) ? 1e3
+      : /^(b|B|billion)$/.test(unit) ? 1e9 : 1e6;
+  const digits = match[1].trim();
+  const value = Math.round(Number(unit ? digits.replace(/\s/g, "").replace(",", ".") : digits.replace(/[.,\s]/g, "")) * scale);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+/**
+ * Portugal's app writes "793 m" (thousand) on screen but labels it "793 M reações", the same as
+ * millions. A reel can't have more reactions than views, which usually settles it; if not, null
+ * is better than a number 1000 times off.
+ */
+export function parseReactions(label: string, views: number): number | null {
+  const count = parseCount(label);
+  if (count === null || !/\d\s*M\s+reações/.test(label.replace(/[\u00a0\u202f]/g, " "))) return count;
+  return count > views ? count / 1000 : null;
+}
+
+const REACTIONS = /^\d.*\s(reactions?|reaç(ão|ões)|reacci(ón|ones))$/i;
+const COMMENTS = /^\d.*\s(comments?|comentários?|comentarios?)$/i;
+const SHARES = /^(share|partilhar|compartilhar|compartir),\s*\d/i;
+const SAVES = /^(save|guardar|salvar),.*\d/i;
+const OWNER = /^(.+), (definição de privacidade|configuração de privacidade|privacy setting|configuración de privacidad)\b/i;
+/** The full-screen player: "Reel", or "Reel de <creator>" when opened from a search or a profile. */
+const SURFACE = /^reel( (de|by|from) .+)?$/i;
+
+const label = (n: Node) => (n.desc || n.text).trim();
+
+/** What a full-screen reel shows. Null when no reel is open. */
+export function reelDetails(nodes: Node[], views: number) {
+  const at = nodes.findIndex((n) => SURFACE.test(n.desc.trim()) && n.box[3] - n.box[1] > 1.2 * (n.box[2] - n.box[0]));
+  if (at < 0) return null;
+  const surface = nodes[at];
+  const find = (re: RegExp) => nodes.map(label).find((l) => re.test(l));
+  const count = (re: RegExp) => { const l = find(re); return l ? parseCount(l) : null; };
+  const reactions = find(REACTIONS);
+  // The caption is the label of the box around the player.
+  const around = nodes[at - 1];
+  const caption = around && around.box.join() === surface.box.join() ? around.desc.trim() : "";
+  return {
+    owner: find(OWNER)?.match(OWNER)?.[1].trim() ?? null,
+    caption,
+    likes: reactions ? parseReactions(reactions, views) : null,
+    comments: count(COMMENTS), shares: count(SHARES), saves: count(SAVES),
+  };
+}
+
+const TILE = /^reel (?:número|numero|number|#)?\s*(\d+), (.+)$/i;
+export type Tile = { index: number; views: number; box: Node["box"] };
+
+/** Reels on a profile grid. The number drawn on the tile is more exact than its label. */
+export function reelTiles(nodes: Node[]): Tile[] {
+  const tiles: Tile[] = [];
+  for (const n of nodes) {
+    const match = n.desc.match(TILE);
+    if (!match) continue;
+    const [x1, y1, x2, y2] = n.box;
+    const drawn = nodes.find((m) => m !== n && /^\d/.test(m.text) && m.box[0] >= x1 && m.box[1] >= y1 && m.box[2] <= x2 && m.box[3] <= y2);
+    const views = parseCount(drawn?.text ?? match[2]);
+    if (views !== null) tiles.push({ index: Number(match[1]), views, box: n.box });
+  }
+  return tiles;
+}
+
+/** The name in a profile's header: the first button that has text but no label. */
+export const profileName = (nodes: Node[]): string | null =>
+  nodes.find((n) => n.cls === "android.widget.Button" && n.text.trim() && !n.desc)?.text.trim() ?? null;
+
+/** A header count such as "2 M" next to " seguidores", or null when Facebook doesn't show it. */
+export function headerCount(nodes: Node[], words: RegExp): number | null {
+  const at = nodes.findIndex((n) => words.test(n.text.trim()));
+  if (at > 0) {
+    const value = nodes[at - 1].text.trim();
+    if (/^\d/.test(value)) return parseCount(value);
+  }
+  const whole = nodes.map(label).find((l) => /^\d/.test(l) && words.test(l.replace(/^[\d.,\s\u00a0]+\S*?\s+/, "").trim()));
+  return whole ? parseCount(whole) : null;
+}
+
+const NOT_A_PROFILE = /^(create|criar|crear|add|adicionar|añadir|agregar|log ?in|iniciar|see all|ver tod[oa]s)\b/i;
+const OTHER_APP = /,\s*(conta|cuenta)?\s*(de\s+)?(instagram|whatsapp|threads)\b/i;
+const NOTIFICATIONS = /,\s*\d+\s*(notif|notific)[^,]*$/i;
+
+/** Profiles and pages in the switcher sheet, top to bottom. Instagram accounts are listed there too; those are left out. */
+export function switcherRows(nodes: Node[], screenWidth: number): { name: string; box: Node["box"] }[] {
+  const rows: { name: string; box: Node["box"] }[] = [];
+  for (const n of nodes) {
+    const [x1, y1, x2, y2] = n.box;
+    const text = n.desc.trim();
+    if (!text || x2 - x1 < screenWidth * 0.8 || y2 - y1 < 80 || NOT_A_PROFILE.test(text) || OTHER_APP.test(text)) continue;
+    const name = text.replace(NOTIFICATIONS, "").trim();
+    if (!rows.some((r) => r.name === name)) rows.push({ name, box: n.box });
+  }
+  return rows;
+}
+
+export function reelIdentity(link: string): { platformVideoId: string; url: string } {
+  const url = new URL(link);
+  if (url.protocol !== "https:" || !(url.hostname === "facebook.com" || url.hostname.endsWith(".facebook.com"))) {
+    throw new Error("The copied link is not a Facebook reel");
+  }
+  const id = url.pathname.match(/^\/reel\/(\d+)\/?$/)?.[1];
+  if (!id) throw new Error("Facebook did not expose a permanent reel link");
+  return { platformVideoId: id, url: `https://www.facebook.com/reel/${id}` };
+}
