@@ -73,6 +73,25 @@ export const prepareFacebookPost = (s: Browser, serial: string, username: string
   // Also checks the account, after the restart. See hasNewReel for how far this has to read.
   const before = await readCaptions(s, username, (c) => c.length >= MAX_READ || (c.length > PINNED && !sameCaption(c[c.length - 1], content.caption)));
   if (before.length >= MAX_READ) throw new Error("This profile's newest reels all have this caption, so a new one can't be told apart. Change the caption.");
+  const wait = Math.min(5 * 60_000, confirmMs((await stat(content.filePath)).size) - 3 * 60_000);
+  if (!(await openReview(s, wait))) {
+    // Facebook can hang on "Processing" for good, and going back doesn't end it. Nothing has been shared yet.
+    await s.terminateApp(PKG);
+    if (!(await openReview(s, wait))) throw new Error("Facebook did not open the final screen for the reel");
+  }
+  await checkScreen(s, PKG);
+  const field = await findAny(s, CAPTION, 3000);
+  if (!field) throw new Error("Facebook's caption field was not found");
+  await field.setValue(content.caption);
+  await sleep(1000);
+  if (await s.isKeyboardShown()) await s.hideKeyboard();
+  await setAudience(s, content.visibility);
+  await assertReview(s, content);
+  prepared.set(serial, { postId: content.postId, before, screen: await screenId(serial) });
+});
+
+/** From the home feed to the final screen with the video in it. False when Facebook got stuck on the way. */
+async function openReview(s: Browser, wait: number): Promise<boolean> {
   await (await goToTabs(s, HOME_TAB)).click();
   if (!(await findAny(s, CREATE, 5000))) {
     // Facebook hides its top bar after scrolling, here through the reels. Pulling down a little shows it again.
@@ -85,18 +104,12 @@ export const prepareFacebookPost = (s: Browser, serial: string, username: string
   await tapAny(s, CREATE, "the Create button", 8000);
   await tapAny(s, REEL, "Reel in the Create menu", 5000);
   await pickVideo(s);
-  await tapAny(s, NEXT, "Next in the reel editor", 60_000);
-  await reachReview(s);
-  await checkScreen(s, PKG);
-  const field = await findAny(s, CAPTION, 3000);
-  if (!field) throw new Error("Facebook's caption field was not found");
-  await field.setValue(content.caption);
-  await sleep(1000);
-  if (await s.isKeyboardShown()) await s.hideKeyboard();
-  await setAudience(s, content.visibility);
-  await assertReview(s, content);
-  prepared.set(serial, { postId: content.postId, before, screen: await screenId(serial) });
-});
+  if (!(await findAny(s, NEXT, 60_000))) throw new Error("Facebook did not open the reel editor");
+  // Let the video load first.
+  await sleep(4000);
+  await tapAny(s, NEXT, "Next in the reel editor");
+  return reachReview(s, wait);
+}
 
 async function copyVideo(s: Browser, serial: string, content: PostContent) {
   const path = remoteVideo(content.postId);
@@ -148,15 +161,15 @@ async function pickVideo(s: Browser) {
 }
 
 /** Get to the final screen, past the question an account gets once before its first reel. */
-async function reachReview(s: Browser) {
-  const deadline = Date.now() + 60_000;
+async function reachReview(s: Browser, wait: number): Promise<boolean> {
+  const deadline = Date.now() + wait;
   while (Date.now() < deadline) {
-    if (await findAny(s, SHARE_NOW, 1500)) return;
+    if (await findAny(s, SHARE_NOW, 1500)) return true;
     // Default audience: leave what Facebook has selected. Every post sets its own below.
     const next = await findAny(s, [...CONTINUE, ...DONE], 500);
     if (next) { await next.click(); await sleep(2500); }
   }
-  throw new Error("Facebook did not open the final screen for the reel");
+  return false;
 }
 
 const audienceRow = (visibility: PostContent["visibility"]) => [byDesc(`(?i)^(${WHO}), (${AUDIENCE[visibility].join("|")})$`)];
