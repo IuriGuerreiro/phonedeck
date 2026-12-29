@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { accountsApi, type Account } from "@/data/accounts";
 import { deviceLabel, devicesApi, isReady, type Device } from "@/data/devices";
 import { api, type Usage } from "@/api";
+import { accountName, platformLabel } from "@/data/platforms";
 import { useSafety } from "@/settings/safety/store";
 import { useGroups } from "@/data/groups";
 import { useSettings } from "@/settings/SettingsContext";
@@ -70,7 +71,7 @@ export function AccountDetail({ id }: { id: number }) {
           {account.username[0]?.toUpperCase()}
         </div>
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-lg font-semibold">@{account.username}</h1>
+          <h1 className="truncate text-lg font-semibold">{accountName(account)}</h1>
           <p className="flex items-center gap-1 text-sm text-muted-foreground">
             <Smartphone className="size-3.5" />
             {device ? (
@@ -80,7 +81,7 @@ export function AccountDetail({ id }: { id: number }) {
             ) : (
               account.serial
             )}
-            · TikTok
+            · {platformLabel(account.platform)}
           </p>
         </div>
         <HealthBadge health={health} className="text-base" />
@@ -145,14 +146,14 @@ export function AccountDetail({ id }: { id: number }) {
             <div className="flex flex-wrap gap-2">
               <Button
                 disabled={!canAct || savingGroup}
-                onClick={() => job.run(`Warm-up: @${account.username}`, account.serial, () => accountsApi.warmUp(account, warmup))}
+                onClick={() => job.run(`Warm-up: ${accountName(account)}`, account.serial, () => accountsApi.warmUp(account, warmup))}
               >
                 <Flame /> Warm up now
               </Button>
               <Button
                 variant="outline"
                 disabled={!canAct || savingGroup}
-                onClick={() => job.run(`Switching to @${account.username}`, account.serial, () => accountsApi.switchTo(account))}
+                onClick={() => job.run(`Switching to ${accountName(account)}`, account.serial, () => accountsApi.switchTo(account))}
               >
                 <ArrowLeftRight /> Switch to
               </Button>

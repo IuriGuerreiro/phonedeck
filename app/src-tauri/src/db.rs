@@ -11,7 +11,8 @@ pub struct AccountSnapshot {
     pub captured_at: String,
     pub followers: i64,
     pub following: i64,
-    pub likes: i64,
+    /// None when the platform has no such total.
+    pub likes: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -146,6 +147,20 @@ const MIGRATIONS: &[&str] = &[r#"
         resolved_at TEXT
     );
     CREATE INDEX alerts_open ON alerts(serial) WHERE resolved_at IS NULL;
+"#, r#"
+    -- likes may be missing: Facebook has no total. SQLite can't drop NOT NULL in place.
+    CREATE TABLE account_snapshots_new (
+        id INTEGER PRIMARY KEY,
+        account_id INTEGER NOT NULL,
+        captured_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        followers INTEGER NOT NULL CHECK(followers >= 0),
+        following INTEGER NOT NULL CHECK(following >= 0),
+        likes INTEGER CHECK(likes >= 0)
+    );
+    INSERT INTO account_snapshots_new SELECT id, account_id, captured_at, followers, following, likes FROM account_snapshots;
+    DROP TABLE account_snapshots;
+    ALTER TABLE account_snapshots_new RENAME TO account_snapshots;
+    CREATE INDEX account_snapshots_account ON account_snapshots(account_id, id);
 "#];
 
 #[derive(Serialize)]
@@ -207,7 +222,7 @@ impl Db {
             [],
         )?;
         conn.execute("UPDATE posts SET status = 'failed', error = 'App closed during preparation. Prepare this draft again.' WHERE status IN ('preparing', 'ready')", [])?;
-        conn.execute("UPDATE posts SET status = 'uncertain', error = 'App closed while publishing. Check TikTok before posting again.' WHERE status = 'publishing'", [])?;
+        conn.execute("UPDATE posts SET status = 'uncertain', error = 'App closed while publishing. Check the app before posting again.' WHERE status = 'publishing'", [])?;
         Ok(Self(Mutex::new(conn)))
     }
 
@@ -416,7 +431,7 @@ impl Db {
         rows.collect()
     }
 
-    pub fn save_account_snapshot(&self, serial: &str, platform: &str, username: &str, followers: i64, following: i64, likes: i64) -> rusqlite::Result<()> {
+    pub fn save_account_snapshot(&self, serial: &str, platform: &str, username: &str, followers: i64, following: i64, likes: Option<i64>) -> rusqlite::Result<()> {
         self.conn().execute("INSERT INTO account_snapshots(account_id, followers, following, likes)
             SELECT id, ?4, ?5, ?6 FROM accounts WHERE serial = ?1 AND platform = ?2 AND username = ?3",
             params![serial, platform, username, followers, following, likes])?;
@@ -543,10 +558,13 @@ mod tests {
         for sql in &MIGRATIONS[..3] { conn.execute_batch(sql).unwrap(); }
         conn.pragma_update(None, "user_version", 3).unwrap();
         conn.execute("INSERT INTO accounts(serial, platform, username) VALUES ('A','tiktok','existing')", []).unwrap();
+        conn.execute("INSERT INTO account_snapshots(account_id, followers, following, likes) VALUES (1, 10, 3, 100)", []).unwrap();
         migrate(&mut conn).unwrap();
         migrate(&mut conn).unwrap();
         let count: i64 = conn.query_row("SELECT count(*) FROM accounts", [], |r| r.get(0)).unwrap();
         assert_eq!(count, 1);
+        let likes: i64 = conn.query_row("SELECT likes FROM account_snapshots WHERE account_id = 1 AND followers = 10", [], |r| r.get(0)).unwrap();
+        assert_eq!(likes, 100);
         let count: i64 = conn.query_row("SELECT count(*) FROM account_groups", [], |r| r.get(0)).unwrap();
         assert_eq!(count, 0);
     }
@@ -556,8 +574,8 @@ mod tests {
         let db = Db::open(Path::new(":memory:")).unwrap();
         db.upsert_account("A", "tiktok", "one", AccountEvent::Seen).unwrap();
         db.upsert_account("B", "tiktok", "two", AccountEvent::Seen).unwrap();
-        db.save_account_snapshot("A", "tiktok", "one", 10, 3, 100).unwrap();
-        db.save_account_snapshot("A", "tiktok", "one", 12, 4, 105).unwrap();
+        db.save_account_snapshot("A", "tiktok", "one", 10, 3, Some(100)).unwrap();
+        db.save_account_snapshot("A", "tiktok", "one", 12, 4, Some(105)).unwrap();
         let rows = db.account_snapshots().unwrap();
         let account = db.accounts(Some("A")).unwrap().remove(0);
         assert_eq!(rows.len(), 2);
@@ -565,11 +583,14 @@ mod tests {
         assert_eq!(rows[0].followers, 10);
         assert_eq!(rows[1].followers, 12);
         assert_eq!(rows[1].following, 4);
-        assert_eq!(rows[1].likes, 105);
+        assert_eq!(rows[1].likes, Some(105));
         assert!(rows[0].captured_at.ends_with('Z'));
-        assert!(db.save_account_snapshot("A", "tiktok", "one", -1, 0, 0).is_err());
+        assert!(db.save_account_snapshot("A", "tiktok", "one", -1, 0, Some(0)).is_err());
+        assert!(db.save_account_snapshot("A", "tiktok", "one", 0, 0, Some(-1)).is_err());
+        db.save_account_snapshot("B", "tiktok", "two", 5, 1, None).unwrap();
+        assert_eq!(db.account_snapshots().unwrap()[2].likes, None);
         db.delete_account(account.id).unwrap();
-        assert!(db.account_snapshots().unwrap().is_empty());
+        assert_eq!(db.account_snapshots().unwrap().len(), 1);
     }
 
     #[test]

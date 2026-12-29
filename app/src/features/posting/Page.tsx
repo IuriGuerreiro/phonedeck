@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type Account, type Post, type PostStatus, type PostVisibility } from "@/api";
 import { Badge } from "@/components/ui/badge";
+import { canPost } from "@/data/platforms";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -26,7 +27,8 @@ export default function PostingPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   async function load() {
-    const [list, saved] = await Promise.all([api.listAccounts(), api.listPosts()]);
+    const [all, saved] = await Promise.all([api.listAccounts(), api.listPosts()]);
+    const list = all.filter(canPost);
     setAccounts(list); setPosts(saved);
     setAccountId((id) => list.some((a) => a.id === id) ? id : list[0]?.id ?? null);
   }
@@ -61,6 +63,7 @@ export default function PostingPage() {
   }
   return <div className="flex flex-col gap-4">
     <h1 className="text-lg font-semibold">Posting</h1>
+    <p className="text-sm text-muted-foreground">Posting works for TikTok accounts. Facebook is not supported yet.</p>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {message && <p role="status" className="text-sm text-muted-foreground">{message}</p>}
     <Card><CardHeader><CardTitle>New post</CardTitle></CardHeader><CardContent className="flex flex-col gap-4">

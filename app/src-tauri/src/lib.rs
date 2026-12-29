@@ -1,3 +1,4 @@
+mod platforms;
 mod posting;
 mod video_analytics;
 mod adb;
@@ -130,8 +131,10 @@ pub(crate) async fn execute_job(app: &AppHandle, serial: String, job: Value) -> 
     if action == "account_analytics" {
         if let Ok(result) = &reply {
             let count = |key: &str| result[key].as_i64().filter(|v| *v >= 0).ok_or_else(|| format!("Invalid account metric: {key}"));
+            // Facebook has no total likes.
+            let likes = if result["likes"].is_null() { None } else { Some(count("likes")?) };
             db.save_account_snapshot(&serial, job["platform"].as_str().ok_or("Missing platform")?,
-                job["username"].as_str().ok_or("Missing username")?, count("followers")?, count("following")?, count("likes")?).map_err(err)?;
+                job["username"].as_str().ok_or("Missing username")?, count("followers")?, count("following")?, likes).map_err(err)?;
         }
     }
     reply.map_err(|e| e.message)

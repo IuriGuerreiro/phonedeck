@@ -4,6 +4,7 @@ import { Bell, CalendarClock, CheckCheck, Flame, Moon, ShieldCheck, Smartphone }
 
 import { BarChart } from "@/components/shared/charts";
 import { Badge } from "@/components/ui/badge";
+import { accountName } from "@/data/platforms";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { parseTime, timeAgo } from "@/lib/time";
@@ -186,7 +187,7 @@ export default function DashboardPage() {
             ) : (
               needCare.map(({ a, h }) => (
                 <a key={a.id} href={`#accounts/${a.id}`} className="flex items-center justify-between gap-2 rounded-md p-1 text-sm hover:bg-muted">
-                  <span className="truncate">@{a.username}</span>
+                  <span className="truncate">{accountName(a)}</span>
                   <HealthBadge health={h} />
                 </a>
               ))

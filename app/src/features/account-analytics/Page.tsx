@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type Account, type AccountSnapshot } from "@/api";
 import { LineChart } from "@/components/shared/charts";
 import { StatTile } from "@/components/shared/StatTile";
+import { accountName, platformLabel } from "@/data/platforms";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -42,13 +43,13 @@ export default function AccountAnalyticsPage() {
     </div>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {loading ? <p>Loading accounts…</p> : !accounts.length && <p className="text-sm text-muted-foreground">Sync accounts from the Accounts page to get started.</p>}
-    <div className="flex flex-wrap gap-1">{accounts.map((a) => <Button key={a.id} disabled={busy} size="sm" variant={selected === a.id ? "secondary" : "ghost"} onClick={() => setSelected(a.id)}>@{a.username} · {a.serial}</Button>)}</div>
+    <div className="flex flex-wrap gap-1">{accounts.map((a) => <Button key={a.id} disabled={busy} size="sm" variant={selected === a.id ? "secondary" : "ghost"} onClick={() => setSelected(a.id)}>{accountName(a)} · {platformLabel(a.platform)} · {a.serial}</Button>)}</div>
     {account && <>
-      <p className="text-sm text-muted-foreground">{latest ? `Last read ${new Date(latest.capturedAt).toLocaleString()}. Counts may be rounded by TikTok.` : "No measurements yet. Refresh to read this account from its phone."}</p>
+      <p className="text-sm text-muted-foreground">{latest ? `Last read ${new Date(latest.capturedAt).toLocaleString()}. Counts may be rounded by ${platformLabel(account.platform)}.` : "No measurements yet. Refresh to read this account from its phone."}</p>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatTile label="Followers" value={latest?.followers.toLocaleString() ?? "—"} />
         <StatTile label="Following" value={latest?.following.toLocaleString() ?? "—"} />
-        <StatTile label="Total likes" value={latest?.likes.toLocaleString() ?? "—"} />
+        <StatTile label="Total likes" value={latest?.likes?.toLocaleString() ?? "—"} />
         <StatTile label="Followers gained" value={gained === null ? "—" : `${gained >= 0 ? "+" : ""}${gained.toLocaleString()}`} sub={`Between saved readings in the last ${range} days`} />
       </div>
       <Card><CardHeader><CardTitle>Follower history</CardTitle></CardHeader><CardContent>

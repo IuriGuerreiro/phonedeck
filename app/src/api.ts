@@ -24,8 +24,8 @@ export type JobRun = {
   finishedAt: string | null;
 };
 
-/** Platforms with account automation. Only TikTok for now. */
-export type PlatformId = "tiktok";
+/** Platforms with account automation. Details are in data/platforms.ts. */
+export type PlatformId = "tiktok" | "facebook";
 
 export type Group = { id: number; name: string; keywords: string[]; accountIds: number[] };
 
@@ -45,7 +45,7 @@ export type VideoMeasurement = {
 };
 export type VideoReading = { id: number; accountId: number; capturedAt: string; videos: VideoMeasurement[] };
 
-export type AccountSnapshot = { accountId: number; capturedAt: string; followers: number; following: number; likes: number };
+export type AccountSnapshot = { accountId: number; capturedAt: string; followers: number; following: number; /** Null on platforms without a total. */ likes: number | null };
 
 export type Job =
   | { action: "open_app"; package: string }

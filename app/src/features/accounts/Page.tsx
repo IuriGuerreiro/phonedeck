@@ -7,7 +7,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import type { PlatformId } from "@/api";
 import { accountsApi, type Account } from "@/data/accounts";
+import { PLATFORMS, accountName, platformLabel } from "@/data/platforms";
 import { deviceLabel, devicesApi, isReady, type Device } from "@/data/devices";
 import { useGroups } from "@/data/groups";
 import { timeAgo } from "@/lib/time";
@@ -62,22 +64,22 @@ function AccountList() {
     const targets = visible.filter(canWarm);
     for (const [i, a] of targets.entries()) {
       if (stopAll.current) break;
-      await job.run(`Warm-up ${i + 1}/${targets.length}: @${a.username}`, a.serial, () =>
+      await job.run(`Warm-up ${i + 1}/${targets.length}: ${accountName(a)}`, a.serial, () =>
         accountsApi.warmUp(a, warmup),
       );
     }
   }
 
-  async function syncAccounts() {
+  async function syncAccounts(platform: PlatformId) {
     const targets = devices.filter((d) => isReady(d) && (deviceFilter === null || d.serial === deviceFilter));
     if (!targets.length) return toast.error("No ready phones. Plug one in first.");
     let found = 0;
     for (const d of targets) {
-      await job.run(`Syncing ${deviceLabel(d)}`, d.serial, async () => {
-        found += (await accountsApi.sync(d.serial)).length;
+      await job.run(`Syncing ${platformLabel(platform)} on ${deviceLabel(d)}`, d.serial, async () => {
+        found += (await accountsApi.sync(d.serial, platform)).length;
       });
     }
-    toast.success(`Found ${found} account${found === 1 ? "" : "s"}`);
+    toast.success(`Found ${found} ${platformLabel(platform)} account${found === 1 ? "" : "s"}`);
   }
 
   function stop() {
@@ -92,9 +94,11 @@ function AccountList() {
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
         <CardTitle>Accounts</CardTitle>
         <div className="flex gap-2">
-          <Button variant="outline" size="sm" disabled={!idle} onClick={syncAccounts}>
-            <Search /> Sync accounts
-          </Button>
+          {PLATFORMS.map((p) => (
+            <Button key={p.id} variant="outline" size="sm" disabled={!idle} onClick={() => syncAccounts(p.id)}>
+              <Search /> Sync {p.label}
+            </Button>
+          ))}
           <Button variant="ghost" size="sm" onClick={() => openSettings("warmup")}>
             <Settings2 /> Warm-up settings
           </Button>
@@ -142,13 +146,14 @@ function AccountList() {
 
         {visible.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            {accounts.length ? "No accounts match these filters." : "No accounts yet. Log in to TikTok on a phone, then use Sync accounts."}
+            {accounts.length ? "No accounts match these filters." : "No accounts yet. Log in to an app on a phone, then press its Sync button."}
           </p>
         ) : (
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>Account</TableHead>
+                <TableHead>Platform</TableHead>
                 <TableHead>Device</TableHead>
                 <TableHead>Groups</TableHead>
                 <TableHead>Health</TableHead>
@@ -165,9 +170,10 @@ function AccountList() {
                   <TableRow key={a.id}>
                     <TableCell className="font-medium">
                       <a href={`#accounts/${a.id}`} className="underline-offset-4 hover:underline">
-                        @{a.username}
+                        {accountName(a)}
                       </a>
                     </TableCell>
+                    <TableCell>{platformLabel(a.platform)}</TableCell>
                     <TableCell className="text-muted-foreground">
                       {d ? deviceLabel(d) : a.serial}
                       {!isReady(d) && <span className="ml-1 text-xs">(offline)</span>}
@@ -197,7 +203,7 @@ function AccountList() {
                           variant="ghost"
                           size="sm"
                           disabled={!canAct}
-                          onClick={() => job.run(`Switching to @${a.username}`, a.serial, () => accountsApi.switchTo(a))}
+                          onClick={() => job.run(`Switching to ${accountName(a)}`, a.serial, () => accountsApi.switchTo(a))}
                         >
                           <ArrowLeftRight /> Switch
                         </Button>
@@ -206,7 +212,7 @@ function AccountList() {
                           size="sm"
                           disabled={!canAct}
                           onClick={() =>
-                            job.run(`Warm-up: @${a.username}`, a.serial, () => accountsApi.warmUp(a, warmup))
+                            job.run(`Warm-up: ${accountName(a)}`, a.serial, () => accountsApi.warmUp(a, warmup))
                           }
                         >
                           <Flame /> Warm up
