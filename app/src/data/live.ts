@@ -11,7 +11,11 @@ export function useDeviceStats(serial: string, ready: boolean, everyMs = 30_000)
   useEffect(() => {
     if (!ready) return setStats(null);
     let alive = true;
-    const load = () => api.deviceStats(serial).then((s) => alive && setStats(s), () => {});
+    const load = () =>
+      api.deviceStats(serial).then(
+        (s) => alive && setStats(s),
+        () => {},
+      );
     load();
     const timer = setInterval(load, everyMs);
     return () => {
@@ -24,28 +28,45 @@ export function useDeviceStats(serial: string, ready: boolean, everyMs = 30_000)
 
 /** Running jobs by serial, polled every 2s. */
 export function useLiveJobs() {
+  const [checking, setChecking] = useState(true);
+  const [error, setError] = useState("");
   const [jobs, setJobs] = useState<Record<string, LiveJob>>({});
   useEffect(() => {
     let alive = true;
-    const load = () =>
-      api.liveJobs().then((list) => alive && setJobs(Object.fromEntries(list.map((j) => [j.serial, j]))), () => {});
-    load();
-    const timer = setInterval(load, 2000);
+    let timer: ReturnType<typeof setTimeout>;
+    const load = async () => {
+      try {
+        const list = await api.liveJobs();
+        if (!alive) return;
+        setJobs(Object.fromEntries(list.map((j) => [j.serial, j])));
+        setError("");
+      } catch (e) {
+        if (alive) setError(String(e));
+      } finally {
+        if (alive) {
+          setChecking(false);
+          timer = setTimeout(load, 2000);
+        }
+      }
+    };
+    void load();
     // Progress events land between polls; show them right away.
     const unlisten = api.onJobProgress((p) =>
       setJobs((cur) => (cur[p.serial] ? { ...cur, [p.serial]: { ...cur[p.serial], progress: p.message } } : cur)),
     );
     return () => {
       alive = false;
-      clearInterval(timer);
+      clearTimeout(timer);
       unlisten.then((f) => f());
     };
   }, []);
-  return jobs;
+  return { jobs, checking, error };
 }
 
 const ACTION_TEXT: Record<string, string> = {
   open_app: "Opening app",
+  video_analytics: "Reading video statistics",
+  account_analytics: "Reading account statistics",
   swipe_up: "Swiping",
   list_accounts: "Syncing accounts",
   switch_account: "Switching account",

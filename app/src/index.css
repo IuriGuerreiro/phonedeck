@@ -128,3 +128,56 @@
     @apply font-sans;
     }
 }
+@theme inline {
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+}
+:root {
+  --background: #f7f9fc;
+  --foreground: #17243b;
+  --card-foreground: var(--foreground);
+  --sidebar: #fff;
+  --sidebar-foreground: #3d4d65;
+  --primary: #2456ce;
+  --primary-foreground: white;
+  --secondary: #e7efff;
+  --secondary-foreground: #1948b2;
+  --success: #087452;
+  --warning: #975100;
+  --muted: #eff3f8;
+  --muted-foreground: #586981;
+  --border: #dfe5ee;
+  --input: #cdd6e3;
+  --ring: var(--primary);
+}
+.dark {
+  --background: #101520;
+  --foreground: #edf2fb;
+  --card: #19212f;
+  --sidebar: #141c29;
+  --sidebar-foreground: #c7d2e6;
+  --primary: #90b4ff;
+  --primary-foreground: #0c224a;
+  --secondary: #213860;
+  --secondary-foreground: #c5d9ff;
+  --success: #67dfbb;
+  --warning: #ffbf65;
+  --muted: #242f41;
+  --muted-foreground: #a7b5ce;
+  --border: #303c50;
+  --input: #42516a;
+  color-scheme: dark;
+}
+main h1 {font-size:1.5rem;line-height:1.25;letter-spacing:-.035em;font-weight:650}
+[data-slot=card-title]{font-weight:600;letter-spacing:-.018em}
+button:not(:disabled),summary{cursor:pointer}
+:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+@media(min-width:768px){
+  .compact-nav .nav-label {display:none}
+  .compact-nav .nav-footer {flex-direction:column}
+  .compact-nav .nav-count {position:absolute;top:-3px;right:-2px}
+  .compact-nav>div:first-child{padding-inline:6px}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{transition-duration:0s!important;animation-duration:0s!important}
+}

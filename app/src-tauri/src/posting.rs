@@ -115,6 +115,31 @@ fn finish_upload(db: &Db, media: &Media, id: i64) -> Result<(), String> {
     db.post_status(id, "draft", None)
 }
 
+/// Finished videos are immutable. Each draft gets its own directory entry so deleting
+/// one draft leaves all other accounts' videos intact.
+#[tauri::command(async)]
+pub fn reuse_post_video(db: State<'_, Db>, media: State<'_, Media>, source: i64, id: i64) -> Result<bool, String> {
+    reuse_video(&db, &media, source, id)
+}
+
+fn reuse_video(db: &Db, media: &Media, source: i64, id: i64) -> Result<bool, String> {
+    let _lock = media.writes.lock().map_err(|e| e.to_string())?;
+    let target = db.post(id)?;
+    if target.status != "uploading" || media.path(id).exists() {
+        return Err("The destination upload has already started".into());
+    }
+    let Ok(original) = db.post(source) else { return Ok(false) };
+    if original.status == "uploading" || original.bytes != target.bytes {
+        return Ok(false);
+    }
+    // Filesystems without hard links fall back to a normal upload.
+    if fs::hard_link(media.path(source), media.path(id)).is_err() {
+        return Ok(false);
+    }
+    db.post_status(id, "draft", None)?;
+    Ok(true)
+}
+
 #[tauri::command(async)]
 pub fn delete_post(db: State<'_, Db>, media: State<'_, Media>, id: i64) -> Result<(), String> {
     let _lock = media.writes.lock().map_err(|e| e.to_string())?;
@@ -205,6 +230,12 @@ mod tests {
         assert_eq!(db.post(id).unwrap().status, "draft");
         assert_eq!(fs::read(media.path(id)).unwrap(), b"\0\0\0\x0cftypisom");
         assert!(append_chunk(&db, &media, id, 12, vec![0]).is_err());
+        let second = draft(&db, account(&db));
+        assert!(reuse_video(&db, &media, id, second).unwrap());
+        assert_eq!(db.post(second).unwrap().status, "draft");
+        assert!(append_chunk(&db, &media, second, 12, vec![1]).is_err());
+        fs::remove_file(media.path(id)).unwrap();
+        assert_eq!(fs::read(media.path(second)).unwrap(), b"\0\0\0\x0cftypisom");
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]

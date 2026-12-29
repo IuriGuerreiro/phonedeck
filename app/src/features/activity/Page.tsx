@@ -65,7 +65,7 @@ export function RunsTable({ runs, phone }: { runs: JobRun[]; phone?: (serial: st
         {runs.map((r) => (
           <TableRow key={r.id}>
             <TableCell className="text-muted-foreground">{fmtTime(r.startedAt)}</TableCell>
-            {phone && <TableCell>{phone(r.serial)}</TableCell>}
+            {phone && <TableCell><a className="text-primary hover:underline" href={"#devices/"+encodeURIComponent(r.serial)}>{phone(r.serial)}</a></TableCell>}
             <TableCell>{ACTION_LABEL[r.action] ?? r.action}</TableCell>
             <TableCell className="max-w-md">
               <RunStatus run={r} />
@@ -83,6 +83,11 @@ const ACTION_LABEL: Record<string, string> = {
   list_accounts: "Sync accounts",
   switch_account: "Switch account",
   warmup: "Warm-up",
+  video_analytics: "Read video statistics",
+  account_analytics: "Read account statistics",
+  prepare_post: "Prepare post",
+  publish_post: "Publish post",
+  post_video: "Post video",
 };
 
 function fmtTime(s: string) {
@@ -92,8 +97,9 @@ function fmtTime(s: string) {
 }
 
 function RunStatus({ run }: { run: JobRun }) {
-  if (run.status === "running") return <Badge variant="secondary">Running…</Badge>;
-  if (run.status === "ok") return <Badge variant="secondary">Done</Badge>;
+  if (run.status === "stopped") return <Badge variant="offline">Stopped</Badge>;
+  if (run.status === "running") return <Badge variant="running">Running…</Badge>;
+  if (run.status === "ok") return <Badge variant="ready">Done</Badge>;
   return (
     <div className="flex items-start gap-2">
       <Badge variant="destructive">Failed</Badge>

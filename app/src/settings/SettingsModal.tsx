@@ -81,7 +81,19 @@ export function SettingsModal({ section, onSection, onClose }: Props) {
 
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="flex items-center gap-2 border-b px-5 py-3">
-            <div className="flex-1 text-sm">
+            <select
+              className="min-w-0 flex-1 rounded-lg border bg-card p-1 text-sm sm:hidden"
+              aria-label="Settings section"
+              value={section}
+              onChange={(e) => onSection(e.target.value)}
+            >
+              {settingsSections.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+            <div className="hidden flex-1 text-sm sm:block">
               <span className="text-muted-foreground">Settings</span>
               <span className="mx-2 text-muted-foreground">/</span>
               <span className="font-medium">{active.label}</span>

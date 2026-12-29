@@ -1,73 +1,82 @@
 // Every phone plugged into this PC.
-import { useCallback, useEffect, useState } from "react";
-import { ChevronRight, Check, Pencil, RefreshCw, Smartphone, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ChevronRight, LayoutGrid, Monitor, Check, Pencil, RefreshCw, Smartphone, X } from "lucide-react";
 import { toast } from "sonner";
 
-import { Badge } from "@/components/ui/badge";
+import { useFleet } from "@/data/Fleet";
+import { useHash, usePreference } from "@/lib/preferences";
+import { PhoneStatus, HoldNotice } from "./PhoneStatus";
+import ControlRoom from "../control-room/Page";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { accountsApi, type Account } from "@/data/accounts";
+
 import { deviceLabel, devicesApi, deviceState, isReady, type Device } from "@/data/devices";
 import { DeviceDetail } from "./DeviceDetail";
 import { ViewScreenButton } from "./ViewScreenButton";
 import { BatteryLife } from "@/components/shared/BatteryLife";
 import { BatteryLevel } from "@/components/shared/BatteryLevel";
-import { liveJobText, useDeviceStats, useLiveJobs, type LiveJob } from "@/data/live";
-
-/** "#devices/<serial>" opens that device's detail view. */
-const serialFromHash = () => decodeURIComponent(window.location.hash.split("/")[1] ?? "") || null;
+import { liveJobText, useDeviceStats, type LiveJob } from "@/data/live";
 
 export default function DevicesPage() {
-  const [serial, setSerial] = useState(serialFromHash);
-
+  const hash = useHash();
+  const serial = decodeURIComponent(hash.split("/")[1] ?? "");
+  const [last, setLast] = usePreference("lastDevice", "");
+  const [view, setView] = usePreference("deviceView", "grid");
+  const { devices, accounts, loading, jobs, refresh } = useFleet();
   useEffect(() => {
-    const onHash = () => setSerial(serialFromHash());
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
-
-  return serial ? <DeviceDetail serial={serial} /> : <DeviceList />;
-}
-
-function DeviceList() {
-  const [devices, setDevices] = useState<Device[] | null>(null);
-  const [accounts, setAccounts] = useState<Account[]>([]);
-  const jobs = useLiveJobs();
-
-  const refresh = useCallback(() => {
-    devicesApi.list().then(setDevices).catch((e) => toast.error(String(e)));
-    accountsApi.list().then(setAccounts).catch((e) => toast.error(String(e)));
-  }, []);
-
-  // Poll so plugging a phone in shows up without a click.
-  useEffect(() => {
-    refresh();
-    const timer = setInterval(() => devicesApi.list().then(setDevices).catch(() => {}), 3000);
-    return () => clearInterval(timer);
-  }, [refresh]);
-
+    if (serial) setLast(serial);
+    if (hash === "#control-room") {
+      setView("live");
+      location.replace("#devices");
+    }
+  }, [hash, setView, serial, setLast]);
+  if (serial) return <DeviceDetail serial={serial} key={serial} />;
+  const live = view === "live";
+  const recent = devices.find((d) => d.serial === last);
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold">Devices</h1>
-        <Button variant="outline" size="sm" onClick={refresh}>
-          <RefreshCw /> Refresh
-        </Button>
-      </div>
-
-      {devices === null ? (
-        <p className="text-sm text-muted-foreground">Scanning…</p>
+    <>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1>Devices</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {devices.filter(isReady).length} connected · {devices.length} saved
+            {recent && (
+              <a href={"#devices/" + encodeURIComponent(last)} className="ml-3 text-primary hover:underline">
+                Reopen {deviceLabel(recent)} →
+              </a>
+            )}
+          </p>
+        </div>
+        <div className="flex items-center gap-1">
+          <Button variant={live ? "ghost" : "secondary"} aria-pressed={!live} onClick={() => setView("grid")}>
+            <LayoutGrid />
+            Grid
+          </Button>
+          <Button variant={live ? "secondary" : "ghost"} aria-pressed={live} onClick={() => setView("live")}>
+            <Monitor />
+            Live
+          </Button>
+          <Button variant="outline" size="icon" title="Refresh phones" onClick={() => void refresh()}>
+            <RefreshCw />
+          </Button>
+        </div>
+      </header>
+      {live ? (
+        <ControlRoom />
+      ) : loading ? (
+        <p>Scanning…</p>
       ) : devices.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          No phones found. Plug one in with USB debugging on, or open{" "}
-          <a href="#setup" className="underline underline-offset-4">
-            Setup
-          </a>
-          .
-        </p>
+        <Card>
+          <CardContent className="py-8 text-center">
+            <p className="mb-3">Connect a phone with a USB data cable to get started.</p>
+            <Button nativeButton={false} render={<a href="#setup/phones" />}>
+              Set up a phone
+            </Button>
+          </CardContent>
+        </Card>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-4">
           {devices.map((d) => (
             <DeviceCard
               key={d.serial}
@@ -79,10 +88,9 @@ function DeviceList() {
           ))}
         </div>
       )}
-    </div>
+    </>
   );
 }
-
 function DeviceCard({
   device: d,
   accountCount,
@@ -97,6 +105,7 @@ function DeviceCard({
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(d.name ?? "");
   const state = deviceState(d);
+  const { holdFor } = useFleet();
   const ready = isReady(d);
   const stats = useDeviceStats(d.serial, ready);
 
@@ -113,13 +122,18 @@ function DeviceCard({
   return (
     <Card>
       <CardHeader className="flex flex-row items-start gap-3">
-        <div className="rounded-lg bg-muted p-2">
+        <div className="rounded-lg bg-secondary text-primary p-2">
           <Smartphone className="size-5" />
         </div>
         <div className="min-w-0 flex-1">
           {editing ? (
             <form className="flex gap-1" onSubmit={(e) => (e.preventDefault(), save())}>
-              <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder={d.model ?? d.serial} />
+              <Input
+                autoFocus
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={d.model ?? d.serial}
+              />
               <Button type="submit" size="icon-sm" variant="ghost" title="Save">
                 <Check />
               </Button>
@@ -129,7 +143,7 @@ function DeviceCard({
             </form>
           ) : (
             <CardTitle className="flex items-center gap-1 truncate">
-              {deviceLabel(d)}
+              <span className="truncate">{deviceLabel(d)}</span>
               <Button size="icon-xs" variant="ghost" title="Rename" onClick={() => setEditing(true)}>
                 <Pencil />
               </Button>
@@ -137,15 +151,16 @@ function DeviceCard({
           )}
           <div className="truncate text-xs text-muted-foreground">{d.model ?? "Unknown model"}</div>
         </div>
-        <Badge variant={ready ? "secondary" : d.state === "disconnected" ? "outline" : "destructive"}>{state.label}</Badge>
+        {!editing && <PhoneStatus device={d} />}
       </CardHeader>
       <CardContent className="flex flex-col gap-3 text-sm">
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-xs">
-          <dt className="text-muted-foreground">Serial</dt>
-          <dd className="truncate font-mono">{d.serial}</dd>
           <dt className="text-muted-foreground">Accounts</dt>
           <dd>
-            <a href="#accounts" className="underline-offset-4 hover:underline">
+            <a
+              href={"#accounts/phone/" + encodeURIComponent(d.serial)}
+              className="font-medium text-primary hover:underline"
+            >
               {accountCount}
             </a>
           </dd>
@@ -154,7 +169,9 @@ function DeviceCard({
               <dt className="text-muted-foreground">Battery</dt>
               <dd className="flex items-center gap-2">
                 <BatteryLevel level={stats.battery} charging={stats.charging} />
-                {stats.batteryTemp != null && <span className="text-muted-foreground">{stats.batteryTemp.toFixed(1)} °C</span>}
+                {stats.batteryTemp != null && (
+                  <span className="text-muted-foreground">{stats.batteryTemp.toFixed(1)} °C</span>
+                )}
               </dd>
             </>
           )}
@@ -166,18 +183,24 @@ function DeviceCard({
               </dd>
             </>
           )}
-          {ready && (
+          {ready && !holdFor(d.serial) && (
             <>
               <dt className="text-muted-foreground">Now</dt>
               <dd className="flex min-w-0 items-center gap-1.5" title={job?.progress ?? undefined}>
-                {job && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-red-500" />}
+                {job && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" />}
                 <span className="truncate">{liveJobText(job)}</span>
               </dd>
             </>
           )}
         </dl>
+        <HoldNotice serial={d.serial} />
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" nativeButton={false} render={<a href={`#devices/${encodeURIComponent(d.serial)}`} />}>
+          <Button
+            size="sm"
+            variant="outline"
+            nativeButton={false}
+            render={<a href={`#devices/${encodeURIComponent(d.serial)}`} />}
+          >
             Details <ChevronRight />
           </Button>
           <ViewScreenButton device={d} />
@@ -187,4 +210,3 @@ function DeviceCard({
     </Card>
   );
 }
-

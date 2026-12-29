@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Circle, Loader2, PackagePlus, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 
-import { api, type Device } from "@/api";
+import type { Device } from "@/api";
+import {useFleet} from "@/data/Fleet";
+import {PhoneStatus} from "@/features/devices/PhoneStatus";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -37,20 +39,8 @@ const XIAOMI_STEPS: Step[] = [
 ];
 
 export function PhoneSetup({ udev, refreshStatus }: { udev?: SetupStatus["udev"]; refreshStatus: () => Promise<void> }) {
-  const [devices, setDevices] = useState<Device[]>([]);
-
-  const refresh = useCallback(() => {
-    api
-      .listDevices()
-      .then((list) => setDevices(list.filter((d) => d.state !== "disconnected")))
-      .catch((e) => toast.error(String(e)));
-  }, []);
-
-  useEffect(() => {
-    refresh();
-    const timer = setInterval(refresh, 3000);
-    return () => clearInterval(timer);
-  }, [refresh]);
+  const {devices:allDevices}=useFleet();
+  const devices=allDevices.filter(d=>d.state!=="disconnected");
 
   if (devices.length === 0) {
     return (
@@ -136,7 +126,7 @@ function PhoneCard({
             {[d.serial, info?.manufacturer, info && `Android ${info.androidVersion}`].filter(Boolean).join(" · ")}
           </CardDescription>
         </div>
-        <Badge variant={ready ? "default" : "outline"}>{d.state}</Badge>
+        <PhoneStatus device={d}/>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {d.state === "no permissions" && (
@@ -174,10 +164,10 @@ function PhoneCard({
                 { ...ACCEPT_RSA, done: true },
                 ...(xiaomi ? XIAOMI_STEPS.map((s) => ({ ...s, done: info?.helpersInstalled || undefined })) : []),
                 {
-                  title: "Install the Appium helper apps",
+                  title: "Install phone helpers",
                   detail: xiaomi
                     ? "Watch the phone: Xiaomi asks you to confirm each install."
-                    : "Appium installs these on first run anyway; doing it now finds problems early.",
+                    : "TapFleet installs these on first run. Install now to check for issues.",
                   done: info?.helpersInstalled,
                 },
               ]}

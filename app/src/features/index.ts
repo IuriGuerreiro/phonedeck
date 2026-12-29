@@ -3,7 +3,6 @@ import type { Feature } from "./types";
 import { feature as activity } from "./activity";
 import { feature as accounts } from "./accounts";
 import { feature as alerts } from "./alerts";
-import { feature as controlRoom } from "./control-room";
 import { feature as dashboard } from "./dashboard";
 import { feature as devices } from "./devices";
 import { feature as posting } from "./posting";
@@ -21,7 +20,6 @@ export const features: Feature[] = [
   activity,
   alerts,
   devices,
-  controlRoom,
   accounts,
   schedule,
   posting,

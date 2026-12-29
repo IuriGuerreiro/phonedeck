@@ -17,8 +17,12 @@ export const accountsApi = {
   switchTo: (a: Account) =>
     api.runJob(a.serial, { action: "switch_account", platform: a.platform, username: a.username }),
 
-  warmUp: (a: Account, opts: WarmupOptions) =>
-    api.runJob(a.serial, { action: "warmup", platform: a.platform, username: a.username, ...opts }),
+  warmUp: async (a: Account, opts: WarmupOptions) =>
+    (
+      (await api.runJob(a.serial, { action: "warmup", platform: a.platform, username: a.username, ...opts })) as {
+        stopped?: boolean;
+      }
+    )?.stopped,
 
   stop: api.stopJob,
 };
