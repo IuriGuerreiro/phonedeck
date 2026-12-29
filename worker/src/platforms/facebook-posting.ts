@@ -249,7 +249,12 @@ export async function readCaptions(s: Browser, username: string, limit: number, 
   await openFirstReel(s);
   const captions: string[] = [];
   while (true) {
-    const details = reelDetails(await nodes(s), 0);
+    let details = reelDetails(await nodes(s), 0);
+    // Still loading. A reel without a caption costs the full wait.
+    for (let i = 0; i < 6 && !details?.caption; i++) {
+      await sleep(1000);
+      details = reelDetails(await nodes(s), 0);
+    }
     if (!details || (details.owner && !same(details.owner, username))) throw new Error("Could not read a reel on the Facebook profile");
     captions.push(details.caption.replace(/\s+/g, " ").trim());
     if (captions.length === count) break;
