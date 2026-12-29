@@ -4,7 +4,7 @@ import type { Browser } from "../devices.ts";
 import { checkScreen, parseScreen, readScreen } from "../screen-check.ts";
 import { byDesc, dismissSystemPrompts, findAny, labelRe, sleep, swipeUp, tap, tapAny } from "../ui.ts";
 import { prepareFacebookPost, publishFacebookPost, remoteVideo } from "./facebook-posting.ts";
-import { headerCount, profileName, reelDetails, reelIdentity, reelTiles, switcherRows } from "./facebook-parse.ts";
+import { headerCount, profileName, reelDetails, reelIdentity, reelTiles, switcherRows, unknownCount } from "./facebook-parse.ts";
 import { NeedsAttention, type Platform } from "./types.ts";
 import type { VideoMeasurement } from "./video-metrics.ts";
 
@@ -14,6 +14,8 @@ const tabBar = (...names: string[]) => [byDesc(`(?i)^(${names.join("|")}), (tab|
 const PROFILE_TAB = tabBar("Profile", "Perfil");
 export const HOME_TAB = tabBar("Home", "Página inicial", "Inicio", "Início");
 const REELS_TAB = tabBar("Reels", "Video", "Vídeo");
+const PROFILE_TABS = [byDesc("(?i)^[^,]+, 1 (of|de) [0-9]+$")];
+const NEW_REEL_TILE = [byDesc(labelRe("Create reel", "Criar reel", "Crear reel"))];
 export const PROFILE_REELS = [byDesc("(?i)^reels, [0-9]+ (of|de) [0-9]+$")];
 const SWITCHER = [byDesc(labelRe("Open profile switcher", "Opens profile switcher", "Abre o seletor de perfil", "Abrir seletor de perfil", "Abre el selector de perfiles"))];
 const EDIT_PROFILE = [byDesc(labelRe("Edit profile", "Editar perfil"))];
@@ -139,7 +141,17 @@ async function reelLink(s: Browser) {
   return reelIdentity(new URL(target, link).href);
 }
 
-/** The share sheet stays open after copying, so it can take one step back or two. */
+/** The share sheet stays open after copying, over the reel. */
+async function closeShareSheet(s: Browser) {
+  for (let i = 0; i < 2; i++) {
+    if (await findAny(s, PLAYER, 1000)) return;
+    await s.back();
+    await sleep(1000);
+  }
+  if (!(await findAny(s, PLAYER, 3000))) throw new Error("Facebook did not return to the reel after copying its link");
+}
+
+/** Back from the player, which can take more than one step. */
 export async function backToGrid(s: Browser): Promise<boolean> {
   for (let i = 0; i < 3; i++) {
     await s.back();
@@ -159,19 +171,58 @@ async function dragGrid(s: Browser, from: number, to: number) {
   await sleep(1500);
 }
 
-/** How many reels the grid on screen has, counting no further than `limit`. */
-export async function countReels(s: Browser, limit: number): Promise<number> {
-  let count = 0;
+/** Open the Reels tab of the profile on screen. False when the profile has no reels. */
+export async function openReelsGrid(s: Browser): Promise<boolean> {
+  const tab = await findAny(s, PROFILE_REELS, 8000);
+  if (!tab) {
+    // The other tabs are there, so the profile has loaded and just has no reels.
+    if (await findAny(s, PROFILE_TABS, 1000)) return false;
+    throw new Error("The Facebook profile's tabs did not load");
+  }
+  await tab.click();
+  const deadline = Date.now() + 10_000;
+  while (true) {
+    await sleep(2500);
+    if (reelTiles(await nodes(s)).length) return true;
+    if (Date.now() < deadline) continue;
+    if (await findAny(s, NEW_REEL_TILE, 1000)) return false;
+    // A card above the tabs can push the grid, or the note that there are no reels, off the screen.
+    await dragGrid(s, 0.7, 0.4);
+    if (reelTiles(await nodes(s)).length) return true;
+    if (await findAny(s, NEW_REEL_TILE, 1000)) return false;
+    throw new Error("The Facebook profile's reels did not load");
+  }
+}
+
+/** Views of the first `limit` reels in the grid on screen, in order. */
+export async function gridViews(s: Browser, limit: number): Promise<(number | null)[]> {
+  // Facebook can open the grid scrolled down.
+  for (let i = 0; i < 40; i++) {
+    const tiles = reelTiles(await nodes(s));
+    if (!tiles.length || tiles.some((t) => t.index === 1)) break;
+    await dragGrid(s, 0.4, 0.7);
+  }
+  const seen = new Map<number, { views: number | null; height: number }>();
   let lastPage = "";
   let still = 0;
   for (let i = 0; i < 40; i++) {
     const tiles = reelTiles(await nodes(s));
-    count = Math.max(count, ...tiles.map((t) => t.index));
-    if (count >= limit) return limit;
+    for (const { index, views, box } of tiles) {
+      // A tile cut off by the screen may miss its number and only have the rounded label.
+      const height = box[3] - box[1];
+      if (height > (seen.get(index)?.height ?? 0)) seen.set(index, { views, height });
+    }
     const page = tiles.map((t) => `${t.index}:${t.box}`).join();
     // Twice the same: more reels may still be loading the first time.
     still = page === lastPage ? still + 1 : 0;
-    if (still === 2) return count;
+    if (seen.has(limit) || still === 2) {
+      const count = Math.min(limit, Math.max(0, ...seen.keys()));
+      return Array.from({ length: count }, (_, k) => {
+        const tile = seen.get(k + 1);
+        if (!tile) throw new Error("Some reels were missed on the Facebook profile");
+        return tile.views;
+      });
+    }
     lastPage = page;
     await dragGrid(s, 0.7, 0.4);
   }
@@ -201,44 +252,56 @@ export async function openFirstReel(s: Browser) {
   throw new Error("The first reel was not found on the Facebook profile");
 }
 
-/** Collect reels from the profile on screen, newest first. */
-export async function readProfileReels(s: Browser, owner: string, limit = 12, stopped = () => false): Promise<VideoMeasurement[]> {
-  const tab = await findAny(s, PROFILE_REELS, 3000);
-  if (tab) { await tab.click(); await sleep(3000); }
-  const { height } = await s.getWindowSize();
-  const videos: VideoMeasurement[] = [];
-  const done = new Set<number>();
-  const ids = new Set<string>();
-  let lastPage = "";
-  while (videos.length < limit) {
-    if (stopped()) throw new Error("Video collection stopped");
-    const screen = reelTiles(await nodes(s));
-    // Below ~0.86 the tab bar covers the tiles.
-    const next = screen.find((t) => !done.has(t.index) && t.box[1] < height * 0.8 && t.box[3] > height * 0.15);
-    if (!next) {
-      const page = screen.map((t) => `${t.index}:${t.box}`).join();
-      if (page === lastPage) break;
-      lastPage = page;
-      await swipeUp(s, 400);
-      await sleep(1500);
-      continue;
-    }
-    done.add(next.index);
-    const top = Math.max(next.box[1], height * 0.15);
-    await tap(s, (next.box[0] + next.box[2]) / 2, (top + Math.min(next.box[3], height * 0.85)) / 2);
-    if (!(await findAny(s, PLAYER, 8000))) throw new Error("Facebook did not open the reel");
+/** What the open reel shows, once it has loaded. */
+export async function openReelDetails(s: Browser, owner: string, views: number) {
+  let details = reelDetails(await nodes(s), views);
+  // Still loading. A reel without a caption costs the full wait.
+  for (let i = 0; i < 6 && !details?.caption; i++) {
     await sleep(1000);
-    await checkScreen(s, PKG);
-    const details = reelDetails(await nodes(s), next.views);
-    if (!details) throw new Error("Could not read the open reel");
-    if (details.owner && !same(details.owner, owner)) throw new Error("The reel belongs to a different Facebook profile");
-    // A reel only its owner can see has no Share button, so no link to track it by.
-    const identity = (await findAny(s, SHARE, 2000)) ? await reelLink(s) : null;
-    if (identity && !ids.has(identity.platformVideoId)) {
-      ids.add(identity.platformVideoId);
-      videos.push({ ...identity, caption: details.caption, views: next.views, likes: details.likes, comments: details.comments, shares: details.shares, saves: details.saves });
+    details = reelDetails(await nodes(s), views);
+  }
+  if (!details) throw new Error("Could not read the open reel");
+  if (details.owner && !same(details.owner, owner)) throw new Error("The reel belongs to a different Facebook profile");
+  return details;
+}
+
+export async function nextReel(s: Browser) {
+  await swipeUp(s);
+  await sleep(2500);
+}
+
+/**
+ * Collect reels from the profile on screen, in grid order. Views are only on the grid, the rest only in the player.
+ * Swipes from reel to reel: opening them one by one sometimes shows another reel (seen on a real phone).
+ */
+export async function readProfileReels(s: Browser, owner: string, limit = 12, stopped = () => false): Promise<VideoMeasurement[]> {
+  if (!(await openReelsGrid(s))) return [];
+  // Some may be private. Looking at twice as many keeps a profile full of those from taking forever.
+  const views = await gridViews(s, limit * 2);
+  await openFirstReel(s);
+  const videos: VideoMeasurement[] = [];
+  let last: { id: string | null; shown: string } | null = null;
+  for (let i = 0; i < views.length && videos.length < limit; i++) {
+    if (i) await nextReel(s);
+    const seen = views[i];
+    let details, identity, shown;
+    for (let attempt = 0; ; attempt++) {
+      if (stopped()) throw new Error("Video collection stopped");
+      await checkScreen(s, PKG);
+      details = await openReelDetails(s, owner, seen ?? 0);
+      // A reel only its owner can see has no Share button, so no link to track it by.
+      identity = (await findAny(s, SHARE, 2000)) ? await reelLink(s) : null;
+      if (identity) await closeShareSheet(s);
+      shown = JSON.stringify([details.caption, details.likes, details.comments]);
+      if (!identity || identity.platformVideoId !== last?.id) break;
+      // The swipe didn't register.
+      if (attempt === 2) throw new Error("Facebook did not move on to the next reel");
+      await nextReel(s);
     }
-    if (!(await backToGrid(s))) throw new Error("Facebook did not return to the reels grid");
+    // Two private reels that look the same, or a swipe that didn't register: from here on the views could be another reel's.
+    if (!identity && last && !last.id && last.shown === shown) break;
+    last = { id: identity?.platformVideoId ?? null, shown };
+    if (identity && seen !== null) videos.push({ ...identity, caption: details.caption, views: seen, likes: details.likes, comments: details.comments, shares: details.shares, saves: details.saves });
   }
   return videos;
 }
@@ -247,6 +310,7 @@ export const facebook: Platform = {
   id: "facebook",
   label: "Facebook",
   package: PKG,
+  upright: true,
   doubleTapLikes: true,
   // Wrapped, because facebook-posting.ts also imports this file and may not have loaded yet.
   remoteVideo: (postId) => remoteVideo(postId),
@@ -305,12 +369,23 @@ export const facebook: Platform = {
 
   async readAccountStats(s) {
     const username = await openProfile(s);
-    const screen = await nodes(s);
+    // The counts can come in after the name.
+    let screen = await nodes(s);
+    for (let i = 0; i < 4; i++) {
+      await sleep(1500);
+      const before = JSON.stringify(screen.map((n) => [n.text, n.desc]));
+      screen = await nodes(s);
+      if (JSON.stringify(screen.map((n) => [n.text, n.desc])) === before) break;
+    }
     // Facebook leaves out counts that are zero. Personal profiles show friends instead of
     // followers, and friends follow each other, so they count the same here.
+    const followers = headerCount(screen, FOLLOWERS) ?? headerCount(screen, FRIENDS);
+    const tabs = screen.find((n) => /, 1 (of|de) \d+$/i.test(n.desc));
+    const unknown = followers === null ? unknownCount(screen, tabs?.box[1] ?? 0) : null;
+    if (!tabs || unknown) throw new Error(unknown ? `Could not tell what "${unknown}" on the Facebook profile means` : "The Facebook profile did not load");
     return {
       username,
-      followers: headerCount(screen, FOLLOWERS) ?? headerCount(screen, FRIENDS) ?? 0,
+      followers: followers ?? 0,
       following: headerCount(screen, FOLLOWING) ?? 0,
       likes: null,
     };

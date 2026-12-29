@@ -72,7 +72,7 @@ export function findBlock(xml: string, pkg: string): Finding | null {
     if (CAPTCHA_ID.test(n.id) || CAPTCHA_ID.test(n.cls)) return { kind: "captcha", clues: [`element ${n.id || n.cls}`], weak: false };
   }
   // Typed text (search, captions being written) is ours, not the app's.
-  const labels = nodes.filter((n) => !/EditText/.test(n.cls)).flatMap((n) => [n.text, n.desc]).map((t) => t.replace(/\s+/g, " ").replace(/’/g, "'").trim()).filter(Boolean);
+  const labels = nodes.filter((n) => !/EditText|AutoCompleteTextView/.test(n.cls)).flatMap((n) => [n.text, n.desc]).map((t) => t.replace(/\s+/g, " ").replace(/’/g, "'").trim()).filter(Boolean);
   for (const [kind, rules] of CLUES) {
     const hits = labels.filter((l) => rules.some((r) => r.test(l.toLowerCase())));
     if (hits.length) return { kind, clues: [...new Set(hits)].slice(0, 5), weak: false };

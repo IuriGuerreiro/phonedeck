@@ -12,6 +12,8 @@ export type Platform = {
   /** Name shown to people. */
   label: string;
   package: string;
+  /** The app turns with the phone and looks different sideways, so jobs hold the screen upright. */
+  upright?: boolean;
   /**
    * Go to a swipeable video feed: the main feed, or videos found by searching
    * `keyword` when given. Throws if the app is not in a usable state.

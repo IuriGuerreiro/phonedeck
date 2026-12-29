@@ -50,12 +50,15 @@ export function reelDetails(nodes: Node[], views: number) {
   const at = nodes.findIndex((n) => SURFACE.test(n.desc.trim()) && n.box[3] - n.box[1] > 1.2 * (n.box[2] - n.box[0]));
   if (at < 0) return null;
   const surface = nodes[at];
-  const find = (re: RegExp) => nodes.map(label).find((l) => re.test(l));
+  const around = nodes[at - 1];
+  const wrapped = around && around.box.join() === surface.box.join() ? around.desc.trim() : "";
+  // The caption is the label of the box around the player. Facebook may put a title of its own before it.
+  const caption = wrapped.split(/\n(?:Descrição|Description|Descripción)\n/).pop()!.trim();
+  // Not the caption ("100 comments" isn't a count), nor the next reel's, shown below the player.
+  const labels = nodes.filter((n) => n.box[1] < surface.box[3]).map(label).filter((l) => l !== caption && l !== wrapped);
+  const find = (re: RegExp) => labels.find((l) => re.test(l));
   const count = (re: RegExp) => { const l = find(re); return l ? parseCount(l) : null; };
   const reactions = find(REACTIONS);
-  // The caption is the label of the box around the player. Facebook may put a title of its own before it.
-  const around = nodes[at - 1];
-  const caption = around && around.box.join() === surface.box.join() ? around.desc.split(/\n(?:Descrição|Description|Descripción)\n/).pop()!.trim() : "";
   return {
     owner: find(OWNER)?.match(OWNER)?.[1].trim() ?? null,
     caption,
@@ -64,8 +67,9 @@ export function reelDetails(nodes: Node[], views: number) {
   };
 }
 
-const TILE = /^reel (?:número|numero|number|#)?\s*(\d+), (.+)$/i;
-export type Tile = { index: number; views: number; box: Node["box"] };
+// "Reel número 4, …", and "Reel afixado número 1, …" for a pinned one. The other languages are guesses.
+const TILE = /^(?:pinned )?reel (?:(?:afixado|fixado|fijado|anclado|pinned) )?(?:número|numero|number|#)?\s*(\d+), (.+)$/i;
+export type Tile = { index: number; /** Null when the count can't be read. */ views: number | null; box: Node["box"] };
 
 /** Reels on a profile grid. The number drawn on the tile is more exact than its label. */
 export function reelTiles(nodes: Node[]): Tile[] {
@@ -76,8 +80,9 @@ export function reelTiles(nodes: Node[]): Tile[] {
     if (!match || tiles.some((t) => t.index === Number(match[1]))) continue;
     const [x1, y1, x2, y2] = n.box;
     const drawn = nodes.find((m) => m !== n && /^\d/.test(m.text) && m.box[0] >= x1 && m.box[1] >= y1 && m.box[2] <= x2 && m.box[3] <= y2);
-    const views = parseCount(drawn?.text ?? match[2]);
-    if (views !== null) tiles.push({ index: Number(match[1]), views, box: n.box });
+    // Exactly a thousand is written without a number: "mil reproduções".
+    const views = parseCount(drawn?.text ?? match[2]) ?? (/^mil\b/i.test(match[2]) ? 1000 : null);
+    tiles.push({ index: Number(match[1]), views, box: n.box });
   }
   return tiles;
 }
@@ -97,9 +102,19 @@ export function headerCount(nodes: Node[], words: RegExp): number | null {
   return whole ? parseCount(whole) : null;
 }
 
-const NOT_A_PROFILE = /^(create|criar|crear|add|adicionar|añadir|agregar|log ?in|iniciar|see all|ver tod[oa]s)\b/i;
-const OTHER_APP = /,\s*(conta|cuenta)?\s*(de\s+)?(instagram|whatsapp|threads)\b/i;
-const NOTIFICATIONS = /,\s*\d+\s*(notif|notific)[^,]*$/i;
+const OTHER_COUNTS = /(following|a seguir|seguindo|seguidos|siguiendo|posts?|publica(ções|ção|ciones|ción)|reels?|v[ií]deos?)$/i;
+
+/** A count in the profile's header, above `bottom`, whose word isn't known. Facebook just leaves out zeros, so this is how to tell "none" from "not understood". */
+export function unknownCount(nodes: Node[], bottom: number): string | null {
+  return nodes.filter((n) => n.box[1] < bottom).map(label)
+    .find((l) => l.length <= 40 && /^\d[\d.,]*\s.*\p{L}{3,}$/u.test(l) && !OTHER_COUNTS.test(l)) ?? null;
+}
+
+const NOT_A_PROFILE = /^(create|criar|crear|add|adicionar|añadir|agregar|log ?in|iniciar|entrar|see all|ver tod[oa]s|go to|aceder ao|ir (a|para)|manage|gerir|gerenciar|administrar)\b/i;
+// "my_shop, Conta INSTAGRAM", "Conta do Instagram", "Instagram account". Whole words after the comma, so a page called "Ana, Instagram Tips" stays.
+const OTHER_APP = /,\s*(conta|cuenta)?\s*(d[eoa]\s+)?(instagram|whatsapp|threads)(\s+account)?\s*(,|$)/i;
+// "2 notificações", "9+ notifications", "2 novas notificações", "1 new notification".
+const NOTIFICATIONS = /,\s*\d+\+?\s*([^\s,]+\s+)?notifi[^,]*$/i;
 
 /**
  * Profiles and pages in the switcher sheet, top to bottom, the active one included. Instagram accounts are

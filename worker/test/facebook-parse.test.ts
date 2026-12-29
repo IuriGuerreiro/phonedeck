@@ -1,7 +1,7 @@
 // Labels copied from a real phone (Facebook in Portuguese) unless noted.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hasNewReel, headerCount, parseCount, parseReactions, profileName, reelDetails, reelIdentity, reelTiles, switcherRows, type Node } from "../src/platforms/facebook-parse.ts";
+import { hasNewReel, headerCount, parseCount, parseReactions, profileName, reelDetails, reelIdentity, reelTiles, switcherRows, unknownCount, type Node } from "../src/platforms/facebook-parse.ts";
 import { findBlock } from "../src/screen-check.ts";
 
 const n = (cls: string, text: string, desc: string, box: Node["box"]): Node =>
@@ -85,6 +85,9 @@ test("counts a reel on your own profile once", () => {
     n("ViewGroup", "0", "0", [438, 2045, 458, 2078]),
   ]);
   assert.deepEqual(tiles, [{ index: 1, views: 0, box }]);
+  const views = (label: string) => reelTiles([n("Button", "", `Reel número 11, ${label}`, box)]).map((t) => t.views);
+  assert.deepEqual(reelTiles([n("Button", "", "Reel afixado número 2, 817 milhar(es) reproduções", box)]), [{ index: 2, views: 817_000, box }]);
+  assert.deepEqual([views("mil reproduções"), views("3,1 milhar(es) reproduções"), views("sem dados")], [[1000], [3100], [null]]);
 });
 
 test("only a reel that was added counts as the new one", () => {
@@ -108,4 +111,29 @@ test("notices two Facebook profiles with the same name", () => {
   const twice = (...rows: Node[]) => switcherRows(rows, 1080).map((r) => [r.name, r.twice]);
   assert.deepEqual(twice(row("Ana Silva", 1000), row("Shop", 1176), row("ana silva, 2 notificações", 1352)), [["Ana Silva", true], ["Shop", false]]);
   assert.deepEqual(twice(row("Ana Silva", 1000), n("ViewGroup", "", "Ana Silva", [60, 1010, 1020, 1160])), [["Ana Silva", false]]);
+});
+
+test("a caption that looks like a count or a warning is just a caption", () => {
+  const full: Node["box"] = [0, 0, 1080, 2105];
+  const reel = reelDetails([
+    n("ViewGroup", "", "100 comments", full), n("Button", "", "Reel", full), n("Button", "", "100 comments", [33, 1902, 904, 1956]),
+    n("Button", "", "7 comentários", [948, 1491, 1080, 1660]), n("View", "", "55 reactions", [165, 2194, 754, 2224]),
+  ], 900);
+  assert.equal(reel?.comments, 7);
+  assert.equal(reel?.likes, null);
+  const field = '<android.widget.AutoCompleteTextView package="com.facebook.katana" class="android.widget.AutoCompleteTextView" text="Confirm your identity" bounds="[0,0][100,50]" />';
+  assert.equal(findBlock(field, "com.facebook.katana"), null);
+});
+
+test("reads switcher names with other wording (guessed)", () => {
+  const rows = ["Ana, 9+ notificações", "Shop, 2 novas notificações", "Bar, 1 new notification", "x, Conta do Instagram, 2 notificações", "y, Instagram account", "Go to Accounts Center", "Entrar noutra conta", "Ana, Instagram Tips"]
+    .map((desc, i) => n("ViewGroup", "", desc, [44, i * 200, 1036, i * 200 + 176]));
+  assert.deepEqual(switcherRows(rows, 1080).map((r) => r.name), ["Ana", "Shop", "Bar", "Ana, Instagram Tips"]);
+});
+
+test("notices a profile count it doesn't understand", () => {
+  const at = (text: string, y = 900) => [n("Button", "", text, [0, y, 500, y + 50])];
+  assert.equal(unknownCount(at("12 seguaces"), 1200), "12 seguaces");
+  for (const known of ["3 publicações", "281 a seguir", "2 M", "Editar perfil"]) assert.equal(unknownCount(at(known), 1200), null, known);
+  assert.equal(unknownCount(at("12 seguaces", 1500), 1200), null);
 });

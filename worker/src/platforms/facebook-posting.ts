@@ -4,9 +4,10 @@
 import { stat } from "node:fs/promises";
 import type { Browser } from "../devices.ts";
 import { checkScreen } from "../screen-check.ts";
-import { byDesc, byText, dismissSystemPrompts, findAny, labelRe, sleep, swipeUp, tap, tapAny } from "../ui.ts";
-import { HOME_TAB, PROFILE_REELS, backToGrid, countReels, goToTabs, nodes, openFirstReel, openProfile, same } from "./facebook.ts";
-import { PINNED, hasNewReel, reelDetails, reelTiles } from "./facebook-parse.ts";
+import { byDesc, byText, dismissSystemPrompts, findAny, labelRe, sleep, tap, tapAny } from "../ui.ts";
+import { HOME_TAB, backToGrid, goToTabs, gridViews, nextReel, nodes, openFirstReel, openProfile, openReelDetails, openReelsGrid, same } from "./facebook.ts";
+import { NeedsAttention } from "./types.ts";
+import { PINNED, hasNewReel } from "./facebook-parse.ts";
 import { adbShell, confirmMs, pushVideo, sameCaption, type PostContent } from "./posting.ts";
 
 const PKG = "com.facebook.katana";
@@ -27,26 +28,11 @@ const NEXT = [byDesc(labelRe("Next", "Seguinte", "Avançar", "Siguiente", "Next,
 const CAPTION = ['android=new UiSelector().className("android.widget.AutoCompleteTextView")'];
 const SHARE_NOW = [byDesc(labelRe("Share now", "Partilhar agora", "Compartilhar agora", "Compartir ahora"))];
 const CONTINUE = [byDesc(labelRe("Continue", "Continuar"))];
+// The question an account gets once: its title, and then the choices.
+const AUDIENCE_QUESTION = [byDesc(labelRe("Review audience", "Rever público", "Revisar público", "Revisar audiencia"))];
 const DONE = [byDesc(labelRe("Done", "Concluído", "Concluir", "Listo"))];
-const PROFILE_TABS = [byDesc("(?i)^[^,]+, 1 (of|de) [0-9]+$")];
-const NEW_REEL_TILE = [byDesc(labelRe("Create reel", "Criar reel", "Crear reel"))];
 const WHO = "who can see this[?]|quem pode ver isto[?]|quem pode ver isso[?]|quién puede ver esto[?]";
 const AUDIENCE = { private: ["Only me", "Apenas eu", "Só eu", "Somente eu", "Solo yo"], public: ["Public", "Público"] };
-
-/** Facebook's editor follows the phone's rotation and hides half its buttons sideways. */
-async function upright<T>(serial: string, fn: () => Promise<T>): Promise<T> {
-  const auto = await adbShell(serial, "settings", "get", "system", "accelerometer_rotation");
-  const was = await adbShell(serial, "settings", "get", "system", "user_rotation");
-  await adbShell(serial, "settings", "put", "system", "accelerometer_rotation", "0");
-  await adbShell(serial, "settings", "put", "system", "user_rotation", "0");
-  try {
-    return await fn();
-  } finally {
-    for (const [key, value] of [["user_rotation", was], ["accelerometer_rotation", auto]]) {
-      if (/^\d$/.test(value)) await adbShell(serial, "settings", "put", "system", key, value).catch(() => {});
-    }
-  }
-}
 
 /** The profile's captions before the post, and the screen the post was left on. By phone. */
 const prepared = new Map<string, { postId: number; before: string[]; screen: string }>();
@@ -65,7 +51,7 @@ async function screenId(serial: string): Promise<string> {
   return `${pid} ${record[1]} ${record[2]}`;
 }
 
-export const prepareFacebookPost = (s: Browser, serial: string, username: string, content: PostContent) => upright(serial, async () => {
+export const prepareFacebookPost = async (s: Browser, serial: string, username: string, content: PostContent) => {
   prepared.delete(serial);
   await copyVideo(s, serial, content);
   // A fresh start: a half-made reel or an open reel would be in the way, and the gallery has to be read again.
@@ -87,7 +73,7 @@ export const prepareFacebookPost = (s: Browser, serial: string, username: string
   await setAudience(s, content.visibility);
   await assertReview(s, content);
   prepared.set(serial, { postId: content.postId, before, screen: await screenId(serial) });
-});
+};
 
 /** From the home feed to the final screen with the video in it. False when Facebook got stuck on the way. */
 async function openReview(s: Browser, wait: number): Promise<boolean> {
@@ -112,12 +98,27 @@ async function openReview(s: Browser, wait: number): Promise<boolean> {
 
 async function copyVideo(s: Browser, serial: string, content: PostContent) {
   const path = remoteVideo(content.postId);
+  const scan = (file: string) => s.execute("mobile: broadcast", { action: "android.intent.action.MEDIA_SCANNER_SCAN_FILE", uri: `file://${file}` });
   await adbShell(serial, "mkdir", "-p", DIR);
-  // Leftovers of earlier posts. Only files this app put there.
-  await adbShell(serial, "rm", "-f", `${DIR}/phonedeck-*.mp4`);
+  // Leftovers of earlier posts. Only names this app gives; anything else is somebody's own.
+  const files = (await adbShell(serial, "ls", "-A", DIR)).split("\n").map((f) => f.trim()).filter(Boolean);
+  const other = files.find((f) => !/^phonedeck-\d+\.mp4$/.test(f));
+  if (other) throw new Error(`The phone's Movies/${ALBUM} folder has a file that isn't from Tapfleet (${other}). Move it to another folder, then try again.`);
+  for (const file of files) {
+    await adbShell(serial, "rm", "-f", `${DIR}/${file}`);
+    await scan(`${DIR}/${file}`);
+  }
   await pushVideo(serial, content.filePath, path);
-  await s.execute("mobile: broadcast", { action: "android.intent.action.MEDIA_SCANNER_SCAN_FILE", uri: `file://${path}` });
-  await sleep(1500);
+  await scan(path);
+  // Every photo and video the gallery has in an album with our name, in any folder.
+  const deadline = Date.now() + 20_000;
+  let album: string[] = [];
+  while (Date.now() < deadline) {
+    await sleep(1500);
+    album = [...(await adbShell(serial, `content query --uri content://media/external/file --projection _data --where "bucket_display_name='${ALBUM}' AND media_type IN (1,3)"`)).matchAll(/_data=(.+)/g)].map((m) => m[1].trim());
+    if (album.length === 1 && album[0].endsWith(path.replace("/sdcard", ""))) return;
+  }
+  throw new Error(album.length ? `The phone's gallery has other files in an album called ${ALBUM}. Rename that album, then try again.` : "The phone's gallery did not pick up the video. Try again.");
 }
 
 /** Open our album and its only video. */
@@ -144,9 +145,10 @@ async function pickVideo(s: Browser) {
     const seen = rows.map((r) => r.desc).join();
     if (rows.length < 2 || seen === last) break;
     last = seen;
+    const { height } = await s.getWindowSize();
     const x = Math.round((rows[0].box[0] + rows[0].box[2]) / 2);
     await s.action("pointer", { parameters: { pointerType: "touch" } })
-      .move({ x, y: rows[rows.length - 1].box[3] - 40 }).down().pause(50)
+      .move({ x, y: Math.round(Math.min(rows[rows.length - 1].box[3] - 40, height * 0.85)) }).down().pause(50)
       .move({ x, y: rows[0].box[1] + 40, duration: 400 }).pause(100).up().perform();
     await sleep(700);
   }
@@ -159,14 +161,24 @@ async function pickVideo(s: Browser) {
   await tap(s, (x1 + x2) / 2, (y1 + y2) / 2);
 }
 
+const audienceOption = (visibility: PostContent["visibility"]) =>
+  `android=new UiSelector().className("android.widget.RadioButton").descriptionMatches("(?i)^(${AUDIENCE[visibility].join("|")})(,.*)?$")`;
+
 /** Get to the final screen, past the question an account gets once before its first reel. */
 async function reachReview(s: Browser, wait: number): Promise<boolean> {
   const deadline = Date.now() + wait;
   while (Date.now() < deadline) {
     if (await findAny(s, SHARE_NOW, 1500)) return true;
+    await checkScreen(s, PKG);
     // Default audience: leave what Facebook has selected. Every post sets its own below.
     const next = await findAny(s, [...CONTINUE, ...DONE], 500);
-    if (next) { await next.click(); await sleep(2500); }
+    if (!next) continue;
+    // Warnings have a "Continue" too. Only this question may be answered.
+    if (!(await findAny(s, [...AUDIENCE_QUESTION, audienceOption("private")], 1500))) {
+      throw new NeedsAttention("Facebook is asking something before the reel can be shared");
+    }
+    await next.click();
+    await sleep(2500);
   }
   return false;
 }
@@ -176,8 +188,7 @@ const audienceRow = (visibility: PostContent["visibility"]) => [byDesc(`(?i)^(${
 async function setAudience(s: Browser, visibility: PostContent["visibility"]) {
   if (await findAny(s, audienceRow(visibility), 1500)) return;
   await tapAny(s, [byDesc(`(?i)^(${WHO}),.*`)], "the audience setting");
-  const names = AUDIENCE[visibility].join("|");
-  await tapAny(s, [`android=new UiSelector().className("android.widget.RadioButton").descriptionMatches("(?i)^(${names})(,.*)?$")`], "the audience option", 5000);
+  await tapAny(s, [audienceOption(visibility)], "the audience option", 5000);
   await sleep(500);
   await tapAny(s, DONE, "Done in the audience list");
   await sleep(1500);
@@ -189,7 +200,7 @@ async function assertReview(s: Browser, content: PostContent) {
   if (!(await findAny(s, audienceRow(content.visibility), 3000))) throw new Error("The audience on the phone differs from this draft. Prepare it again.");
 }
 
-export const publishFacebookPost = (s: Browser, serial: string, username: string, content: PostContent, onPress: () => void, note: (text: string) => void) => upright(serial, async () => {
+export const publishFacebookPost = async (s: Browser, serial: string, username: string, content: PostContent, onPress: () => void, note: (text: string) => void) => {
   await checkScreen(s, PKG);
   const ready = prepared.get(serial);
   prepared.delete(serial);
@@ -220,7 +231,7 @@ export const publishFacebookPost = (s: Browser, serial: string, username: string
     if (seen === 2) return;
   }
   throw new Error("Share was pressed, but the reel hasn't shown up on the profile yet. Check Facebook before posting again.");
-});
+};
 
 /**
  * Captions of the profile's first `limit` reels, or all when there are fewer, in grid order.
@@ -229,37 +240,14 @@ export const publishFacebookPost = (s: Browser, serial: string, username: string
  */
 export async function readCaptions(s: Browser, username: string, limit: number, restart = true): Promise<string[]> {
   if (!same(await openProfile(s, restart), username)) throw new Error("Facebook profile does not match the requested account");
-  const tab = await findAny(s, PROFILE_REELS, 8000);
-  if (!tab) {
-    // The other tabs are there, so the profile has loaded and just has no reels.
-    if (await findAny(s, PROFILE_TABS, 1000)) return [];
-    throw new Error("The Facebook profile's tabs did not load");
-  }
-  await tab.click();
-  const deadline = Date.now() + 10_000;
-  while (true) {
-    await sleep(2500);
-    if (reelTiles(await nodes(s)).length) break;
-    if (Date.now() < deadline) continue;
-    if (await findAny(s, NEW_REEL_TILE, 1000)) return [];
-    throw new Error("The Facebook profile's reels did not load");
-  }
+  if (!(await openReelsGrid(s))) return [];
   // Swiping past the last reel just shows it again, so the end has to be known beforehand.
-  const count = await countReels(s, limit);
+  const count = (await gridViews(s, limit)).length;
   await openFirstReel(s);
   const captions: string[] = [];
-  while (true) {
-    let details = reelDetails(await nodes(s), 0);
-    // Still loading. A reel without a caption costs the full wait.
-    for (let i = 0; i < 6 && !details?.caption; i++) {
-      await sleep(1000);
-      details = reelDetails(await nodes(s), 0);
-    }
-    if (!details || (details.owner && !same(details.owner, username))) throw new Error("Could not read a reel on the Facebook profile");
-    captions.push(details.caption.replace(/\s+/g, " ").trim());
-    if (captions.length === count) break;
-    await swipeUp(s);
-    await sleep(2500);
+  for (let i = 0; i < count; i++) {
+    if (i) await nextReel(s);
+    captions.push((await openReelDetails(s, username, 0)).caption.replace(/\s+/g, " ").trim());
   }
   if (!(await backToGrid(s))) throw new Error("Facebook did not return to the reels grid");
   return captions;

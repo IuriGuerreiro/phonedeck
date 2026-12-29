@@ -1,5 +1,5 @@
 // Phone actions. Each takes the job payload and returns a small result.
-import type { PostContent } from "./platforms/posting.ts";
+import { upright, type PostContent } from "./platforms/posting.ts";
 import { mkdir, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -173,7 +173,7 @@ function withJobDevice<T>(job: Job, fn: (s: Browser) => Promise<T>): Promise<T> 
     // Queued before another job got blocked: the screen is still waiting for a person.
     if ((blocks.get(job.serial) ?? 0) !== epoch) throw new Error("Phone on hold: an earlier job needs attention.");
     if (job.action !== "publish_post") preparedPosts.delete(job.serial);
-    return fn(s);
+    return "platform" in job && platform(job.platform).upright ? upright(job.serial, () => fn(s)) : fn(s);
   });
 }
 
