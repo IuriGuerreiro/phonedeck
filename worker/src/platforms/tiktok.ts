@@ -4,6 +4,7 @@ import { countFromLabel, videoIdentity, type VideoMeasurement } from "./video-me
 import type { Browser } from "../devices.ts";
 import { byDesc, byText, dismissSystemPrompts, findAny, labelRe, sleep, swipeUp, tap, tapAny } from "../ui.ts";
 import { checkScreen } from "../screen-check.ts";
+import { prepareTikTokPost, publishTikTokPost, remoteVideo } from "./tiktok-posting.ts";
 import { NeedsAttention, type Platform } from "./types.ts";
 
 const PKG = "com.zhiliaoapp.musically";
@@ -172,6 +173,9 @@ export const tiktok: Platform = {
   label: "TikTok",
   package: PKG,
   doubleTapLikes: true,
+  remoteVideo,
+  preparePost: async (s, serial, _username, content) => void (await prepareTikTokPost(s, serial, content)),
+  publishPost: async (s, _serial, username, content, onPress, note) => void (await publishTikTokPost(s, username, content, onPress, note)),
 
   async openFeed(s, keyword) {
     const home = await goHome(s);

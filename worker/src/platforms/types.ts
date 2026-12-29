@@ -1,5 +1,6 @@
 import type { VideoMeasurement } from "./video-metrics.ts";
 import type { Browser } from "../devices.ts";
+import type { PostContent } from "./posting.ts";
 
 /** What stopped the automation. A best guess; the user can correct it. */
 export type BlockKind = "captcha" | "logged_out" | "account_warning" | "popup" | "unknown";
@@ -28,6 +29,12 @@ export type Platform = {
   readAccountStats(s: Browser): Promise<{ username: string; followers: number; following: number; /** Null when the platform has no total. */ likes: number | null }>;
   /** Make `username` the active account. */
   switchAccount(s: Browser, username: string): Promise<void>;
+  /** Where a post's video sits on the phone until it is published. */
+  remoteVideo(postId: number): string;
+  /** Fill in the post on the phone and stop at the final screen. The account is already active. */
+  preparePost(s: Browser, serial: string, username: string, content: PostContent): Promise<void>;
+  /** Press Publish once, then wait until the video is on the profile. `onPress` runs just before the tap. */
+  publishPost(s: Browser, serial: string, username: string, content: PostContent, onPress: () => void, note: (text: string) => void): Promise<void>;
 };
 
 /**

@@ -3,6 +3,7 @@
 import type { Browser } from "../devices.ts";
 import { checkScreen, parseScreen, readScreen } from "../screen-check.ts";
 import { byDesc, dismissSystemPrompts, findAny, labelRe, sleep, swipeUp, tap, tapAny } from "../ui.ts";
+import { prepareFacebookPost, publishFacebookPost, remoteVideo } from "./facebook-posting.ts";
 import { headerCount, profileName, reelDetails, reelIdentity, reelTiles, switcherRows } from "./facebook-parse.ts";
 import { NeedsAttention, type Platform } from "./types.ts";
 import type { VideoMeasurement } from "./video-metrics.ts";
@@ -11,15 +12,16 @@ const PKG = "com.facebook.katana";
 // "Perfil, separador 6 de 6". The tab word matters: a profile has its own "Reels, 3 de 3".
 const tabBar = (...names: string[]) => [byDesc(`(?i)^(${names.join("|")}), (tab|separador|aba|guia|pestaña) .*`)];
 const PROFILE_TAB = tabBar("Profile", "Perfil");
+export const HOME_TAB = tabBar("Home", "Página inicial", "Inicio", "Início");
 const REELS_TAB = tabBar("Reels", "Video", "Vídeo");
-const PROFILE_REELS = [byDesc("(?i)^reels, [0-9]+ (of|de) [0-9]+$")];
+export const PROFILE_REELS = [byDesc("(?i)^reels, [0-9]+ (of|de) [0-9]+$")];
 const SWITCHER = [byDesc(labelRe("Open profile switcher", "Opens profile switcher", "Abre o seletor de perfil", "Abrir seletor de perfil", "Abre el selector de perfiles"))];
 const EDIT_PROFILE = [byDesc(labelRe("Edit profile", "Editar perfil"))];
 const SEARCH = [byDesc(labelRe("Search", "Pesquisar", "Buscar"))];
 const SEARCH_FIELD = ['android=new UiSelector().className("android.widget.EditText")'];
 // Search results are grid cells: "Reel de <creator>,Há 5 sem,<caption>,…".
 const RESULT = [byDesc("(?is)^reel (de|by|from) [^,]+,.+")];
-const PLAYER = [byDesc("(?i)^reel( (de|by|from) [^,]+)?$")];
+export const PLAYER = [byDesc("(?i)^reel( (de|by|from) [^,]+)?$")];
 const FOLLOW = [byDesc("(?i)^(follow|seguir) .+")];
 const SHARE = [byDesc("(?i)^(share|partilhar|compartilhar|compartir)(,.*)?$")];
 const COPY_LINK = [byDesc(labelRe("Copy link", "Copiar ligação", "Copiar link", "Copiar enlace"))];
@@ -27,9 +29,9 @@ const FOLLOWERS = /^(followers?|seguidor(es)?)$/i;
 const FRIENDS = /^(friends?|amigos?)$/i;
 const FOLLOWING = /^(following|a seguir|seguindo|seguidos|siguiendo)$/i;
 
-const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+export const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-async function nodes(s: Browser, allWindows = false) {
+export async function nodes(s: Browser, allWindows = false) {
   const xml = allWindows ? await readScreen(s) : await s.getPageSource();
   return parseScreen(xml ?? "").filter((n) => n.pkg === PKG);
 }
@@ -48,7 +50,7 @@ async function ensureForeground(s: Browser) {
 }
 
 /** Bring up a screen with the tab bar and return the wanted tab. */
-async function goToTabs(s: Browser, tab: string[]) {
+export async function goToTabs(s: Browser, tab: string[]) {
   await ensureForeground(s);
   let found = await findAny(s, tab, 3000);
   let seen: NeedsAttention["seen"];
@@ -70,7 +72,7 @@ async function goToTabs(s: Browser, tab: string[]) {
 }
 
 /** Open the active profile and return its name. */
-async function openProfile(s: Browser): Promise<string> {
+export async function openProfile(s: Browser): Promise<string> {
   await (await goToTabs(s, PROFILE_TAB)).click();
   // "Edit profile" only shows on your own profile, once it has loaded.
   if (!(await findAny(s, EDIT_PROFILE, 10_000))) {
@@ -131,7 +133,7 @@ async function reelLink(s: Browser) {
 }
 
 /** The share sheet stays open after copying, so it can take one step back or two. */
-async function backToGrid(s: Browser): Promise<boolean> {
+export async function backToGrid(s: Browser): Promise<boolean> {
   for (let i = 0; i < 3; i++) {
     await s.back();
     await sleep(1500);
@@ -171,8 +173,9 @@ export async function readProfileReels(s: Browser, owner: string, limit = 12, st
     const details = reelDetails(await nodes(s), next.views);
     if (!details) throw new Error("Could not read the open reel");
     if (details.owner && !same(details.owner, owner)) throw new Error("The reel belongs to a different Facebook profile");
-    const identity = await reelLink(s);
-    if (!ids.has(identity.platformVideoId)) {
+    // A reel only its owner can see has no Share button, so no link to track it by.
+    const identity = (await findAny(s, SHARE, 2000)) ? await reelLink(s) : null;
+    if (identity && !ids.has(identity.platformVideoId)) {
       ids.add(identity.platformVideoId);
       videos.push({ ...identity, caption: details.caption, views: next.views, likes: details.likes, comments: details.comments, shares: details.shares, saves: details.saves });
     }
@@ -186,6 +189,10 @@ export const facebook: Platform = {
   label: "Facebook",
   package: PKG,
   doubleTapLikes: true,
+  // Wrapped, because facebook-posting.ts also imports this file and may not have loaded yet.
+  remoteVideo: (postId) => remoteVideo(postId),
+  preparePost: (...args) => prepareFacebookPost(...args),
+  publishPost: (...args) => publishFacebookPost(...args),
 
   async openFeed(s, keyword) {
     await (await goToTabs(s, REELS_TAB)).click();

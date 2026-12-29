@@ -34,6 +34,7 @@ test("reads an open reel", () => {
     n("Button", "", "Partilhar, 1 m partilhas", [948, 1660, 1080, 1829]), n("Button", "", "Guardar, guardado 893 vezes", [948, 1829, 1080, 1998]),
   ];
   assert.deepEqual(reelDetails(screen, 500_000), { owner: "Farm Clips", caption: "Rooster built different #chicken", likes: 13000, comments: 177, shares: 1000, saves: 893 });
+  assert.equal(reelDetails([n("ViewGroup", "", "Receitas com peras\n\nDescrição\nVamos falar\nsobre peras", full), ...screen.slice(1)], 1)?.caption, "Vamos falar\nsobre peras");
   assert.equal(reelDetails(screen.slice(3), 1), null);
 });
 
@@ -74,4 +75,14 @@ test("spots Facebook checkpoints and logouts (guessed wording)", () => {
   for (const t of ["We suspended your account", "Confirma que és tu", "A tua conta está bloqueada", "You're temporarily blocked"]) assert.equal(kind(t), "account_warning", t);
   assert.equal(kind("Criar nova conta"), "logged_out");
   for (const t of ["Em que estás a pensar?", "Editar perfil", "Criar história"]) assert.equal(kind(t), null, t);
+});
+
+test("counts a reel on your own profile once", () => {
+  const box: [number, number, number, number] = [360, 1475, 720, 2115];
+  const tiles = reelTiles([
+    n("Button", "", "Reel número 1, 0 reproduções", box),
+    n("ImageView", "", "Reel número 1, 0 reproduções", [361, 1475, 719, 2111]),
+    n("ViewGroup", "0", "0", [438, 2045, 458, 2078]),
+  ]);
+  assert.deepEqual(tiles, [{ index: 1, views: 0, box }]);
 });

@@ -31,7 +31,7 @@ export type Group = { id: number; name: string; keywords: string[]; accountIds: 
 
 export type PostVisibility = "private" | "public";
 export type PostStatus = "uploading" | "draft" | "preparing" | "ready" | "publishing" | "submitted" | "failed" | "uncertain";
-export type Post = { id: number; accountId: number; username: string; serial: string; name: string; caption: string; visibility: PostVisibility; bytes: number; status: PostStatus; error: string | null; createdAt: string };
+export type Post = { id: number; accountId: number; platform: PlatformId; username: string; serial: string; name: string; caption: string; visibility: PostVisibility; bytes: number; status: PostStatus; error: string | null; createdAt: string };
 
 export type VideoMeasurement = {
   platformVideoId: string;

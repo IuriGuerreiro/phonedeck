@@ -52,9 +52,9 @@ export function reelDetails(nodes: Node[], views: number) {
   const find = (re: RegExp) => nodes.map(label).find((l) => re.test(l));
   const count = (re: RegExp) => { const l = find(re); return l ? parseCount(l) : null; };
   const reactions = find(REACTIONS);
-  // The caption is the label of the box around the player.
+  // The caption is the label of the box around the player. Facebook may put a title of its own before it.
   const around = nodes[at - 1];
-  const caption = around && around.box.join() === surface.box.join() ? around.desc.trim() : "";
+  const caption = around && around.box.join() === surface.box.join() ? around.desc.split(/\n(?:Descrição|Description|Descripción)\n/).pop()!.trim() : "";
   return {
     owner: find(OWNER)?.match(OWNER)?.[1].trim() ?? null,
     caption,
@@ -71,7 +71,8 @@ export function reelTiles(nodes: Node[]): Tile[] {
   const tiles: Tile[] = [];
   for (const n of nodes) {
     const match = n.desc.match(TILE);
-    if (!match) continue;
+    // On your own profile a reel is listed twice: the button and the picture in it.
+    if (!match || tiles.some((t) => t.index === Number(match[1]))) continue;
     const [x1, y1, x2, y2] = n.box;
     const drawn = nodes.find((m) => m !== n && /^\d/.test(m.text) && m.box[0] >= x1 && m.box[1] >= y1 && m.box[2] <= x2 && m.box[3] <= y2);
     const views = parseCount(drawn?.text ?? match[2]);

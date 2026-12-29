@@ -1,5 +1,5 @@
 // Phone actions. Each takes the job payload and returns a small result.
-import { prepareTikTokPost, publishTikTokPost, remoteVideo, type PostContent } from "./platforms/tiktok-posting.ts";
+import type { PostContent } from "./platforms/posting.ts";
 import { mkdir, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -60,40 +60,26 @@ export type Job =
   | ({ action: "warmup"; serial: string; platform: string; username?: string } & WarmupOptions)
   | { action: "stop"; serial: string };
 
-/** The posting steps below are TikTok's own. */
-function requirePosting(id: string) {
-  const p = platform(id);
-  if (p.id !== "tiktok") throw new Error(`Posting on ${p.label} is not supported yet`);
-}
-
 export function runJob(job: Job): Promise<unknown> {
   switch (job.action) {
     case "prepare_post":
-      requirePosting(job.platform);
       return withJobDevice(job, (s) => guard(s, job, async () => {
-        await switchTo(s, job.serial, platform(job.platform), job.username);
-        progress(job.serial, "Preparing video on TikTok…");
-        const result = await prepareTikTokPost(s, job.serial, job);
+        await prepare(s, platform(job.platform), job);
         preparedPosts.set(job.serial, job);
-        return result;
+        return { ready: true };
       }));
     case "publish_post":
-      requirePosting(job.platform);
       return posting(job, async (s, onPress) => {
         const prepared = preparedPosts.get(job.serial);
         preparedPosts.delete(job.serial);
         if (!prepared || prepared.postId !== job.postId) throw new Error("This draft is no longer prepared on the phone. Prepare it again.");
-        progress(job.serial, "Publishing video…");
-        return publishTikTokPost(s, job.username, prepared, onPress, (n) => progress(job.serial, n));
+        return publish(s, platform(job.platform), job, prepared, onPress);
       });
     case "post_video":
-      requirePosting(job.platform);
       return posting(job, async (s, onPress) => {
-        await switchTo(s, job.serial, platform(job.platform), job.username);
-        progress(job.serial, "Preparing video on TikTok…");
-        await prepareTikTokPost(s, job.serial, job);
-        progress(job.serial, "Publishing video…");
-        return publishTikTokPost(s, job.username, job, onPress, (n) => progress(job.serial, n));
+        const p = platform(job.platform);
+        await prepare(s, p, job);
+        return publish(s, p, job, job, onPress);
       });
     case "open_app":
       return withJobDevice(job, async (s) => {
@@ -152,6 +138,18 @@ export function runJob(job: Job): Promise<unknown> {
   }
 }
 
+async function prepare(s: Browser, p: Platform, job: { serial: string; username: string } & PostContent) {
+  await switchTo(s, job.serial, p, job.username);
+  progress(job.serial, `Preparing video on ${p.label}…`);
+  await p.preparePost(s, job.serial, job.username, job);
+}
+
+async function publish(s: Browser, p: Platform, job: { serial: string; username: string }, content: PostContent, onPress: () => void) {
+  progress(job.serial, "Publishing video…");
+  await p.publishPost(s, job.serial, job.username, content, onPress, (n) => progress(job.serial, n));
+  return { posted: true };
+}
+
 /**
  * Failures before Publish was pressed are marked "Not posted:", so the app knows a retry
  * can't post twice. Anything later is uncertain.
@@ -161,7 +159,7 @@ async function posting<T>(job: Extract<Job, { action: "publish_post" | "post_vid
   try {
     const result = await withJobDevice(job, (s) => guard(s, job, () => fn(s, () => void (pressed = true))));
     // The copy on the phone is no longer needed.
-    await run("adb", ["-s", job.serial, "shell", "rm", "-f", remoteVideo(job.postId)], { timeout: 10_000 }).catch(() => {});
+    await run("adb", ["-s", job.serial, "shell", "rm", "-f", platform(job.platform).remoteVideo(job.postId)], { timeout: 10_000 }).catch(() => {});
     return result;
   } catch (err) {
     if (!pressed && err instanceof Error) err.message = `Not posted: ${err.message}`;
