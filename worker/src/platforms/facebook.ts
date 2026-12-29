@@ -4,7 +4,7 @@ import type { Browser } from "../devices.ts";
 import { checkScreen, parseScreen, readScreen } from "../screen-check.ts";
 import { byDesc, dismissSystemPrompts, findAny, labelRe, sleep, swipeUp, tap, tapAny } from "../ui.ts";
 import { prepareFacebookPost, publishFacebookPost, remoteVideo } from "./facebook-posting.ts";
-import { headerCount, profileName, reelDetails, reelIdentity, reelTiles, switcherRows, type Tile } from "./facebook-parse.ts";
+import { headerCount, profileName, reelDetails, reelIdentity, reelTiles, switcherRows } from "./facebook-parse.ts";
 import { NeedsAttention, type Platform } from "./types.ts";
 import type { VideoMeasurement } from "./video-metrics.ts";
 
@@ -149,34 +149,56 @@ export async function backToGrid(s: Browser): Promise<boolean> {
   return false;
 }
 
-/** Open reel number `index` of the grid on screen, scrolling down to it. Null when the grid ends before it. */
-export async function openReel(s: Browser, index: number): Promise<Tile | null> {
+/** Drag the grid by part of the screen. Stops before letting go, so it doesn't fly past a row. */
+async function dragGrid(s: Browser, from: number, to: number) {
   const { width, height } = await s.getWindowSize();
+  const x = Math.round(width / 2);
+  await s.action("pointer", { parameters: { pointerType: "touch" } })
+    .move({ x, y: Math.round(height * from) }).down().pause(50)
+    .move({ x, y: Math.round(height * to), duration: 500 }).pause(200).up().perform();
+  await sleep(1500);
+}
+
+/** How many reels the grid on screen has, counting no further than `limit`. */
+export async function countReels(s: Browser, limit: number): Promise<number> {
+  let count = 0;
   let lastPage = "";
   let still = 0;
   for (let i = 0; i < 40; i++) {
     const tiles = reelTiles(await nodes(s));
-    // Below ~0.86 the tab bar covers the tiles.
-    const tile = tiles.find((t) => t.index === index && t.box[1] < height * 0.8 && t.box[3] > height * 0.15);
-    if (tile) {
-      await tap(s, (tile.box[0] + tile.box[2]) / 2, (Math.max(tile.box[1], height * 0.15) + Math.min(tile.box[3], height * 0.85)) / 2);
-      if (!(await findAny(s, PLAYER, 8000))) throw new Error("Facebook did not open the reel");
-      await sleep(1000);
-      return tile;
-    }
-    if (tiles.length && tiles.every((t) => t.index > index)) throw new Error("Lost the place in the reels grid");
+    count = Math.max(count, ...tiles.map((t) => t.index));
+    if (count >= limit) return limit;
     const page = tiles.map((t) => `${t.index}:${t.box}`).join();
     // Twice the same: more reels may still be loading the first time.
     still = page === lastPage ? still + 1 : 0;
-    if (still === 2) return null;
+    if (still === 2) return count;
     lastPage = page;
-    // Stops before letting go, so the grid doesn't fly past a row.
-    await s.action("pointer", { parameters: { pointerType: "touch" } })
-      .move({ x: Math.round(width / 2), y: Math.round(height * 0.7) }).down().pause(50)
-      .move({ x: Math.round(width / 2), y: Math.round(height * 0.4), duration: 500 }).pause(200).up().perform();
-    await sleep(1500);
+    await dragGrid(s, 0.7, 0.4);
   }
   throw new Error("The reels grid did not end");
+}
+
+/** Open the first reel of the grid on screen, scrolling up to it. */
+export async function openFirstReel(s: Browser) {
+  const { height } = await s.getWindowSize();
+  const first = async () => reelTiles(await nodes(s)).find((t) => t.index === 1);
+  let missed = 0;
+  for (let i = 0; i < 40; i++) {
+    const tile = await first();
+    // Below ~0.86 the tab bar covers the tiles.
+    if (tile && tile.box[1] < height * 0.8 && tile.box[3] > height * 0.25) {
+      // The profile moves its content down while it loads.
+      await sleep(700);
+      if ((await first())?.box.join() !== tile.box.join()) continue;
+      await tap(s, (tile.box[0] + tile.box[2]) / 2, (Math.max(tile.box[1], height * 0.15) + Math.min(tile.box[3], height * 0.85)) / 2);
+      if (await findAny(s, PLAYER, 8000)) { await sleep(1000); return; }
+      if (++missed === 3 || !(await first())) throw new Error("Facebook did not open the reel");
+      continue;
+    }
+    if (tile && tile.box[1] >= height * 0.8) await dragGrid(s, 0.7, 0.4);
+    else await dragGrid(s, 0.4, 0.7);
+  }
+  throw new Error("The first reel was not found on the Facebook profile");
 }
 
 /** Collect reels from the profile on screen, newest first. */

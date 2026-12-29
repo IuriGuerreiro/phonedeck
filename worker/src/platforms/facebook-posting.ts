@@ -4,8 +4,8 @@
 import { stat } from "node:fs/promises";
 import type { Browser } from "../devices.ts";
 import { checkScreen } from "../screen-check.ts";
-import { byDesc, byText, dismissSystemPrompts, findAny, labelRe, sleep, tap, tapAny } from "../ui.ts";
-import { HOME_TAB, PROFILE_REELS, backToGrid, goToTabs, nodes, openProfile, openReel, same } from "./facebook.ts";
+import { byDesc, byText, dismissSystemPrompts, findAny, labelRe, sleep, swipeUp, tap, tapAny } from "../ui.ts";
+import { HOME_TAB, PROFILE_REELS, backToGrid, countReels, goToTabs, nodes, openFirstReel, openProfile, same } from "./facebook.ts";
 import { PINNED, hasNewReel, reelDetails, reelTiles } from "./facebook-parse.ts";
 import { adbShell, confirmMs, pushVideo, sameCaption, type PostContent } from "./posting.ts";
 
@@ -70,9 +70,8 @@ export const prepareFacebookPost = (s: Browser, serial: string, username: string
   await copyVideo(s, serial, content);
   // A fresh start: a half-made reel or an open reel would be in the way, and the gallery has to be read again.
   await s.terminateApp(PKG);
-  // Also checks the account, after the restart. See hasNewReel for how far this has to read.
-  const before = await readCaptions(s, username, (c) => c.length >= MAX_READ || (c.length > PINNED && !sameCaption(c[c.length - 1], content.caption)));
-  if (before.length >= MAX_READ) throw new Error("This profile's newest reels all have this caption, so a new one can't be told apart. Change the caption.");
+  // Also checks the account, after the restart.
+  const before = await captionsBefore(s, username, content.caption);
   const wait = Math.min(5 * 60_000, confirmMs((await stat(content.filePath)).size) - 3 * 60_000);
   if (!(await openReview(s, wait))) {
     // Facebook can hang on "Processing" for good, and going back doesn't end it. Nothing has been shared yet.
@@ -206,25 +205,29 @@ export const publishFacebookPost = (s: Browser, serial: string, username: string
   if (await findAny(s, SHARE_NOW, 1500)) throw new Error("Facebook is still showing the share screen. Check the phone before trying again.");
   note("Uploading to Facebook…");
   const deadline = Date.now() + confirmMs((await stat(content.filePath)).size);
+  let seen = 0;
   while (Date.now() < deadline) {
-    await sleep(8000);
+    await sleep(seen ? 1000 : 8000);
     await dismissSystemPrompts(s);
     await checkScreen(s, PKG);
     // Never restarts Facebook: that could stop the upload.
-    const after = await readCaptions(s, username, (c) => c.length > ready.before.length, false).catch((err) => {
+    const after = await readCaptions(s, username, ready.before.length + 1, false).catch((err) => {
       if (err?.code === "needs_attention") throw err;
       return null;
     });
-    if (after && hasNewReel(ready.before, after, content.caption)) return;
+    // Twice in a row: a swipe that didn't register reads one reel twice, which can look like a new one.
+    seen = after && hasNewReel(ready.before, after, content.caption) ? seen + 1 : 0;
+    if (seen === 2) return;
   }
   throw new Error("Share was pressed, but the reel hasn't shown up on the profile yet. Check Facebook before posting again.");
 });
 
 /**
- * Captions of the profile's first reels, in grid order, until `enough` says so or the grid ends.
+ * Captions of the profile's first `limit` reels, or all when there are fewer, in grid order.
  * Private reels have no link, so captions are all there is. Throws rather than return a partial list.
+ * Swipes from the first reel to the next: opening them one by one sometimes shows another reel (seen on a real phone).
  */
-export async function readCaptions(s: Browser, username: string, enough: (captions: string[]) => boolean, restart = true): Promise<string[]> {
+export async function readCaptions(s: Browser, username: string, limit: number, restart = true): Promise<string[]> {
   if (!same(await openProfile(s, restart), username)) throw new Error("Facebook profile does not match the requested account");
   const tab = await findAny(s, PROFILE_REELS, 8000);
   if (!tab) {
@@ -241,14 +244,27 @@ export async function readCaptions(s: Browser, username: string, enough: (captio
     if (await findAny(s, NEW_REEL_TILE, 1000)) return [];
     throw new Error("The Facebook profile's reels did not load");
   }
+  // Swiping past the last reel just shows it again, so the end has to be known beforehand.
+  const count = await countReels(s, limit);
+  await openFirstReel(s);
   const captions: string[] = [];
-  while (!enough(captions)) {
-    const tile = await openReel(s, captions.length + 1);
-    if (!tile) break;
-    const details = reelDetails(await nodes(s), tile.views);
-    if (!details) throw new Error("Could not read a reel on the Facebook profile");
+  while (true) {
+    const details = reelDetails(await nodes(s), 0);
+    if (!details || (details.owner && !same(details.owner, username))) throw new Error("Could not read a reel on the Facebook profile");
     captions.push(details.caption.replace(/\s+/g, " ").trim());
-    if (!(await backToGrid(s))) throw new Error("Facebook did not return to the reels grid");
+    if (captions.length === count) break;
+    await swipeUp(s);
+    await sleep(2500);
   }
+  if (!(await backToGrid(s))) throw new Error("Facebook did not return to the reels grid");
   return captions;
+}
+
+/** The captions hasNewReel needs from before a post. */
+async function captionsBefore(s: Browser, username: string, caption: string): Promise<string[]> {
+  for (let limit = PINNED + 1; limit <= MAX_READ; limit += 4) {
+    const captions = await readCaptions(s, username, limit);
+    if (captions.length < limit || !sameCaption(captions[limit - 1], caption)) return captions;
+  }
+  throw new Error("This profile's newest reels all have this caption, so a new one can't be told apart. Change the caption.");
 }
